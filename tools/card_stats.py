@@ -4,6 +4,9 @@
 写回位置：`## 当前配比` 下的 `<!-- card-stats:begin -->` / `<!-- card-stats:end -->` 之间。
 每次运行都会整段重写，所以不要在标记之间手写内容。
 
+如果在 `design/card-quota.json` 里写了各稀有度的**目标张数**，表格会多出「目标 / 差」两列，
+并在表格下方给出完成度；没有该文件时行为与此前一致（只统计、不比较目标）。
+
     python tools/card_stats.py            # 统计并写回
     python tools/card_stats.py --check    # 只检查，不写入（文档过期时返回码 1）
     python tools/card_stats.py --print    # 只打印
@@ -21,6 +24,7 @@ from _charpaths import project_from_argv  # noqa: E402
 PROJECT = project_from_argv()
 
 DOC = PROJECT / "design" / "cards.md"
+QUOTA = PROJECT / "design" / "card-quota.json"
 
 BEGIN = "<!-- card-stats:begin 由 tools/card_stats.py 自动生成，不要手改 -->"
 END = "<!-- card-stats:end -->"
@@ -34,6 +38,16 @@ TYPE_ORDER = ["攻击", "技能", "能力", "状态", "诅咒"]
 # 硬性下限（只有非基础牌参与）
 MIN_PER_RARITY = 6
 MIN_TYPE = {"攻击": 2, "技能": 2, "能力": 1}
+
+
+def load_quota() -> dict[str, int]:
+    """读取 design/card-quota.json（可选）：{"基础": 4, "普通": 20, ...}。"""
+    if not QUOTA.exists():
+        return {}
+    import json
+
+    raw = json.loads(QUOTA.read_text(encoding="utf-8-sig"))
+    return {str(k): int(v) for k, v in raw.items()}
 
 
 def parse_cards(text: str) -> list[dict[str, str]]:
@@ -50,13 +64,14 @@ def parse_cards(text: str) -> list[dict[str, str]]:
     return cards
 
 
-def build_table(cards: list[dict[str, str]]) -> tuple[str, bool]:
+def build_table(cards: list[dict[str, str]], quotas: dict[str, int] | None = None) -> tuple[str, bool]:
     """返回（markdown 片段, 是否满足硬性下限）。"""
     counts: Counter[tuple[str, str]] = Counter()
     for card in cards:
         counts[(card.get("稀有度", ""), card.get("类型", ""))] += 1
 
-    rarities = [r for r in RARITY_ORDER if any(k[0] == r for k in counts)]
+    quotas = quotas or {}
+    rarities = [r for r in RARITY_ORDER if any(k[0] == r for k in counts) or r in quotas]
     for r in sorted({k[0] for k in counts}):
         if r not in rarities:
             rarities.append(r)
@@ -65,9 +80,15 @@ def build_table(cards: list[dict[str, str]]) -> tuple[str, bool]:
     for t in sorted({k[1] for k in counts}):
         if t not in types:
             types.append(t)
+    if not types:  # 还没有任何卡：仍然显示三列，便于对照目标
+        types = ["攻击", "技能", "能力"]
 
-    head = "| 稀有度 | " + " | ".join(types) + " | 合计 |"
-    sep = "|---|" + "---|" * (len(types) + 1)
+    if quotas:
+        head = "| 稀有度 | " + " | ".join(types) + " | 合计 | 目标 | 差 |"
+        sep = "|---|" + "---|" * (len(types) + 1) + "---|---|"
+    else:
+        head = "| 稀有度 | " + " | ".join(types) + " | 合计 |"
+        sep = "|---|" + "---|" * (len(types) + 1)
     lines = [head, sep]
 
     row_totals = Counter()
@@ -83,9 +104,18 @@ def build_table(cards: list[dict[str, str]]) -> tuple[str, bool]:
             cells.append(str(n) if n else "")
         row_totals[rarity] = row_total
         grand += row_total
-        lines.append(f"| {rarity} | " + " | ".join(cells) + f" | {row_total} |")
+        row = f"| {rarity} | " + " | ".join(cells) + f" | {row_total} |"
+        if quotas:
+            target = quotas.get(rarity, 0)
+            gap = target - row_total
+            row += f" {target or ''} | {('+' + str(-gap)) if gap < 0 else (gap if gap > 0 else '')} |"
+        lines.append(row)
 
-    lines.append("| **合计** | " + " | ".join(str(col_totals[t]) for t in types) + f" | **{grand}** |")
+    total_row = "| **合计** | " + " | ".join(str(col_totals[t]) for t in types) + f" | **{grand}** |"
+    if quotas:
+        target_total = sum(quotas.values())
+        total_row += f" {target_total} | {target_total - grand if target_total != grand else ''} |"
+    lines.append(total_row)
 
     # 硬性下限检查（基础牌不计入各稀有度）
     problems = []
@@ -101,7 +131,20 @@ def build_table(cards: list[dict[str, str]]) -> tuple[str, bool]:
         if non_basic.get(typ, 0) < need:
             problems.append(f"非基础{typ} 只有 {non_basic.get(typ, 0)} 张（需要 ≥{need}）")
 
-    note = "硬性下限：Common/Uncommon/Rare 各 ≥6；非基础牌里 攻击 ≥2、技能 ≥2、能力 ≥1。"
+    note = ""
+    if quotas:
+        parts = []
+        for rarity, target in quotas.items():
+            done = row_totals.get(rarity, 0)
+            if done >= target:
+                parts.append(f"{rarity} {done}/{target} ✓")
+            else:
+                parts.append(f"{rarity} {done}/{target}（还差 {target - done}）")
+        done_total = sum(row_totals.get(r, 0) for r in quotas)
+        target_total = sum(quotas.values())
+        note += "目标配比：" + "；".join(parts) + f"。总计 {done_total}/{target_total}。\n\n"
+
+    note += "硬性下限：Common/Uncommon/Rare 各 ≥6；非基础牌里 攻击 ≥2、技能 ≥2、能力 ≥1。"
     if problems:
         note += "**未满足：** " + "；".join(problems)
     else:
@@ -114,7 +157,7 @@ def build_table(cards: list[dict[str, str]]) -> tuple[str, bool]:
 def main(argv: list[str]) -> int:
     text = DOC.read_text(encoding="utf-8")
     cards = parse_cards(text)
-    table, ok = build_table(cards)
+    table, ok = build_table(cards, load_quota())
 
     if "--print" in argv:
         print(f"卡牌总数（不含空样板）：{len(cards)}\n")
