@@ -1,14 +1,17 @@
-#!/usr/bin/env python3
 """把「## 样板」的空卡牌结构补到各稀有度小节末尾，直到填满计划卡牌数。
 
-计划规格：普通 20 / 罕见 35 / 稀有 25（基础牌与专属无色不计）。
-每个占位块带标记 `备注：空样板`，`cardspec.py --pending` 以及各类校验都会忽略它。
+计划规格默认：基础 4 / 普通 20 / 罕见 35 / 稀有 25；
+角色工程里若有 `design/card-quota.json`，则以它为准（键为稀有度中文名）。
 
-    python tools/fill_templates.py --dry-run
-    python tools/fill_templates.py
+每个占位块带标记 `备注：空样板`，`cardspec.py` 与 `card_stats.py` 都会忽略它；
+填充是**幂等**的（已存在的占位块也计入槽位，重复运行不会重复添加）。
+
+    python tools/fill_templates.py -c saria --dry-run
+    python tools/fill_templates.py -c talulah
 """
 from __future__ import annotations
 
+import json
 import re
 import sys
 from pathlib import Path
@@ -19,9 +22,16 @@ import cardspec as cs  # noqa: E402
 
 PROJECT = project_from_argv()
 
-TARGETS = (("Common", "普通", "## 普通 Common", 20),
-           ("Uncommon", "罕见", "## 罕见 Uncommon", 35),
-           ("Rare", "稀有", "## 稀有 Rare", 25))
+DEFAULT_QUOTA = {"基础": 4, "普通": 20, "罕见": 35, "稀有": 25}
+
+# 稀有度中文名 -> (cardspec 里的英文键, 小节标题前缀)
+RARITIES = [
+    ("基础", "Basic", "## 基础"),
+    ("普通", "Common", "## 普通"),
+    ("罕见", "Uncommon", "## 罕见"),
+    ("稀有", "Rare", "## 稀有"),
+]
+
 TEMPLATE_MARK = "空样板"
 
 TEMPLATE = """```card
@@ -36,41 +46,60 @@ TEMPLATE = """```card
 """
 
 
-def section_end(lines: list[str], heading: str) -> int:
-    """Return the index of the next '## ' heading after `heading` (or len(lines))."""
-    start = next((i for i, line in enumerate(lines) if line.strip() == heading), -1)
+def load_quota() -> dict[str, int]:
+    path = PROJECT / "design" / "card-quota.json"
+    if not path.exists():
+        return dict(DEFAULT_QUOTA)
+    raw = json.loads(path.read_text(encoding="utf-8-sig"))
+    quota = {str(k): int(v) for k, v in raw.items()}
+    for rarity, count in DEFAULT_QUOTA.items():
+        quota.setdefault(rarity, count)
+    return quota
+
+
+def section_end(lines: list[str], prefix: str) -> int:
+    """返回该小节最后一行之后的位置（下一个 '## ' 标题处，或文件末尾）。"""
+    start = next((i for i, line in enumerate(lines) if line.strip().startswith(prefix)), -1)
     if start < 0:
-        raise SystemExit(f"找不到小节标题：{heading}")
+        raise SystemExit(f"找不到小节标题（前缀）：{prefix}")
     for i in range(start + 1, len(lines)):
         if lines[i].startswith("## "):
             return i
     return len(lines)
 
 
+def count_slots(text: str) -> dict[str, int]:
+    """按稀有度统计**所有** ```card 块（真实卡 + 空样板），用于幂等填充。"""
+    counts: dict[str, int] = {}
+    for body in re.findall(r"```card\r?\n(.*?)```", text, re.S):
+        match = re.search(r"^稀有度[:：]\s*(.+?)\s*$", body, re.M)
+        if not match:
+            continue
+        rarity = match.group(1)
+        counts[rarity] = counts.get(rarity, 0) + 1
+    return counts
+
+
 def main(argv: list[str]) -> int:
     dry_run = "--dry-run" in argv
     path = PROJECT / "design" / "cards.md"
     text = path.read_text(encoding="utf-8-sig")
-    cards = cs.parse_cards(path)
-
-    existing: dict[str, int] = {}
-    for card in cards:
-        rarity = card.get("rarity")
-        if not card["name"].strip() or card.get("disabled") or card.get("status") == "待删除":
-            continue
-        existing[rarity] = existing.get(rarity, 0) + 1
+    quota = load_quota()
+    existing = count_slots(text)
 
     lines = text.splitlines()
     added: list[str] = []
     # 从后往前插入，避免前面的插入影响后面的行号
-    for rarity, label, heading, target in reversed(TARGETS):
-        need = max(0, target - existing.get(rarity, 0))
+    for zh, key, heading in reversed(RARITIES):
+        target = quota.get(zh, 0)
+        have = existing.get(zh, 0)
+        need = max(0, target - have)
         if need == 0:
             continue
         end = section_end(lines, heading)
-        blocks = [TEMPLATE.format(rarity=label, mark=TEMPLATE_MARK) for _ in range(need)]
+        blocks = [TEMPLATE.format(rarity=zh, mark=TEMPLATE_MARK) for _ in range(need)]
         lines[end:end] = blocks
-        added.append(f"{label}: 补 {need} 个空样板（现有 {existing.get(rarity, 0)}/{target}）")
+        added.append(f"{zh}: 补 {need} 个空样板（现有 {have}/{target}）")
 
     if not added:
         print("计划卡牌数已填满，无需补样板")
