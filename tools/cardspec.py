@@ -1012,7 +1012,8 @@ def check_var_names(src_dir: Path) -> list[str]:
             for hit in re.finditer(r"new\s+PowerVar<(\w+)>", chunk):
                 declared.add(hit.group(1))
             for hit in re.finditer(r'new\s+(\w+Var)\(\s*"(\w+)"', chunk):
-                declared.add(VAR_NAME_ALIAS.get(hit.group(1), hit.group(2)))
+                # 显式命名以变量名本身为准（例如 new EnergyVar("NextTurnEnergy", 2)）
+                declared.add(hit.group(2))
             for hit in re.finditer(r"new\s+(DamageVar|BlockVar|CardsVar|EnergyVar|RepeatVar|HpLossVar)\(", chunk):
                 declared.add(VAR_NAME_ALIAS[hit.group(1)])
             # 计算型伤害三件套：声明 Base/Extra 后，CalculatedDamage 与 ExtraDamage 都是隐式可用的

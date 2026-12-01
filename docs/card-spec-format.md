@@ -567,6 +567,20 @@ python tools\cardspec.py -c <角色名>     # 会检查「数字 + 点能量」�
 
 校验器规则（`check_energy_icons`）：只要描述文本里出现 `\d+点能量` 就算问题，与是否已有 `energyIcons` 占位无关。
 
+#### 自定义能量变量必须是 `EnergyVar`
+
+一张牌里有两处不同的能量（例如「本回合 1 点 / 下回合 2 点」）时，第二处要用**显式命名的 `EnergyVar`**：
+
+```csharp
+new EnergyVar(1),                                   // {Energy:energyIcons()}
+new EnergyVar("NextTurnEnergy", 2),                 // {NextTurnEnergy:energyIcons()}
+```
+
+**不要**用普通 `new DynamicVar("NextTurnEnergy", 2m)`：`EnergyIconsFormatter` 只认
+`EnergyVar` / 数值 / 字符串，遇到普通 `DynamicVar` 会抛异常，导致**整段描述退化成未格式化的原始代码**
+（「凝结」曾因此让当回合与下回合两处都显示成 `{Energy:energyIcons()}` 这类代码文本）。
+
+
 #### 你以后在文档里写
 
 **就写自然语言，不要加花括号**：
