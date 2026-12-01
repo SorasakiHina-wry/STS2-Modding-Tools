@@ -956,7 +956,8 @@ def _skeleton(text: str, from_code: bool) -> str:
         # 能量以图标渲染：把 {Energy:energyIcons()} 视作表里写的「N点能量」
         # {IfUpgraded:show:A|B} 在卡面基础版显示 B，比对时取 B
         text = re.sub(r"\{IfUpgraded:show:([^{}|]*)\|([^{}]*)\}", r"\2", text)
-        text = re.sub(r"\{(?:Energy:energyIcons\(\)|energyPrefix:energyIcons\(\d+\))\}", "点能量", text)
+        # 任何 {变量:energyIcons()} 都渲染成能量图标，统一视作表里的「N点能量」
+        text = re.sub(r"\{[^{}]*:energyIcons\(\)\}", "点能量", text)
         t = re.sub(r"\{[^}]*\}", "", text)
     else:
         t = text
@@ -1040,7 +1041,8 @@ def check_energy_icons(src_dir: Path) -> list[str]:
         text = path.read_text(encoding="utf-8-sig")
         for m in desc_re.finditer(text):
             body = m.group(1)
-            if "点能量" not in body or "energyIcons" in body:
+            # 只要出现「数字 + 点能量」就说明写成了明文（即使同一句里已经有 energyIcons 占位）
+            if not re.search(r"\d+\s*点能量", body):
                 continue
             line = text.count("\n", 0, m.start()) + 1
             problems.append(

@@ -544,6 +544,29 @@ new EnergyVar(2),                                  // 数值
 await PlayerCmd.GainEnergy(DynamicVars.Energy.BaseValue, Owner);
 ```
 
+#### 硬规则（代码侧）
+
+**游戏里所有「能量」都必须渲染成图标，不能出现文字。** 具体到实现：
+
+| 位置 | 必须写成 | 说明 |
+|---|---|---|
+| 卡牌 `description` / `smartDescription` | `{Energy:energyIcons()}` | 用卡牌的 `EnergyVar` 数值 |
+| 卡牌里「另一种能量」（例如“下回合获得”） | `{<变量名>:energyIcons()}` | 先声明 `new DynamicVar("NextTurnEnergy", 2m)` 之类的变量，再用同名占位符 |
+| 能力 `description` | `{energyPrefix:energyIcons(N)}` | 能力没有 DynamicVar，用固定数字形式 |
+| 能力 `smartDescription` | `{energyPrefix:energyIcons(N)}` 或 `{Amount:energyIcons()}` | 同上 |
+
+**绝对不要**在 `description` 里写「N点能量」这样的明文——哪怕同一句里已经有一个图标占位也算错
+（历史事故：「凝结」写成 `…获得{Energy:energyIcons()}。\n下回合，获得2点能量。`，
+界面里第二处就是纯文字）。
+
+#### 自检
+
+```powershell
+python tools\cardspec.py -c <角色名>     # 会检查「数字 + 点能量」明文，发现即报错
+```
+
+校验器规则（`check_energy_icons`）：只要描述文本里出现 `\d+点能量` 就算问题，与是否已有 `energyIcons` 占位无关。
+
 #### 你以后在文档里写
 
 **就写自然语言，不要加花括号**：
