@@ -84,12 +84,17 @@ protected override HashSet<CardTag> CanonicalTags => new HashSet<CardTag> { Card
 - 运行时拼出来的字符串**也要自己加 `[blue]`**（示例：某张牌描述末尾动态追加的「（下回合获得 n 层护盾）」这类句子）；
 - 只在战斗中显示的整段文字：放进 `AddExtraArgsToDescription` 注入的变量里，**换行放在变量值开头**，否则非战斗时会多出一个空行（描述模板里的固定 `\n` 会留下来）；
 - 任何「X 值」的预览都要走 `Hook.ModifyXValue(CombatState, card, energy)`，这样修改 X 的遗物（如化合物X）才会体现在提示里；硬编码「当前能量」会和真实结算不一致。
+- **词条不要手写进描述**：`[固有]` / `[消耗]` 这类方括号文本不是合法 BBCode，会原样显示；词条统一由 `CanonicalKeywords` 提供（「凝神」踩过）。
+- **硬编码数字会与设计表漂移**：power 里的阈值/常量改了（例如 `ProbeDefenseExperiencePower.Threshold`、`ProbeFounderPower.THRESHOLD`）
+  而卡面描述还写着旧数字时，旧校验（数字被抹掉后比对）**发现不了**。现在 `cardspec` 的 `check_literal_numbers` 会检查
+  代码描述里的每个 `N层 / N张 / N点 / N次` 是否出现在设计表里；改阈值时请顺手改卡面。
 
 ## 9. 设计表工具（tools/）
 
 - **`cardspec.py`**：`--pending` 看待办、全量跑校验。它会检查「描述里的 `{Var}` 必须是本类声明过的变量」，运行时注入的变量（由 `AddExtraArgsToDescription` 之类注入的）要加在 `VAR_INJECTED` 白名单里。
 - **`tag_implemented.py`**：把 待实装/待修改 改成 已实装 并**丢弃括号里的指令性备注**。括号可能**嵌套**（例：`（…（仅限战斗中）…）`），旧正则会在内层括号提前收尾、把半句话留在备注里 —— 现用括号配对扫描。
 - 备注只写「已实装」，不要把给智能体的长指令留在表里。
+- **`fix_sentence_breaks.py`**：检查/补齐「非尾句句号后缺 `<br>`」的问题，并同步 C# 的 `\n`（`--dry-run` 只报告）。
 
 ## 10. 打包与资源
 
