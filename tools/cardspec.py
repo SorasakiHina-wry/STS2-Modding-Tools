@@ -780,6 +780,12 @@ def build_queue(items: list[tuple[str, dict]], code_index: dict[tuple[str, str],
         where = f"  {kind} 第 {item['line']} 行 [{name}]"
         status = item.get("status", "")
         info = code_index.get((KIND_SINGULAR.get(kind, kind), name))
+        # 机制（mechanic）通常由某个 power 承载：允许用同名 power / card / relic 命中
+        if info is None and kind == "mechanics":
+            for fallback in ("power", "card", "relic"):
+                info = code_index.get((fallback, name))
+                if info is not None:
+                    break
         in_code = info is not None
 
         if not status:
@@ -1053,6 +1059,39 @@ def check_energy_icons(src_dir: Path) -> list[str]:
     return problems
 
 
+def check_literal_numbers(items: list[tuple[str, dict]], code_desc: dict[tuple[str, str], tuple[str, str]]) -> list[str]:
+    """代码描述里写死的「N层 / N张 / N点 / N次」必须在设计表文本里出现。
+
+    变量占位（{Damage:diff()} 等）先剔除，所以只会检查硬编码的数字；
+    这正是「卡面写 5 层 / 抽 2，设计表改成 9 层 / 抽 1」这类漂移的检测点。
+    """
+    problems: list[str] = []
+    seen: set[tuple[str, str]] = set()
+    for kind, item in items:
+        if kind != "cards":
+            continue
+        name = item["name"].strip()
+        if not name or item.get("status") == "待删除":
+            continue
+        key = ("card", name)
+        if key not in code_desc:
+            continue
+        base = _effect_part(str(item.get("base_raw") or ""))
+        up = _effect_part(str(item.get("upgrade_raw") or "")) or base
+        design = base + " " + up
+        code = re.sub(r"\{[^{}]*\}", "", code_desc[key][1])
+        for num, unit in re.findall(r"(\d+)(层|张|点|次)", code):
+            token = f"{num}{unit}"
+            if token in design:
+                continue
+            marker = (name, token)
+            if marker in seen:
+                continue
+            seen.add(marker)
+            problems.append(f"  cards [{name}]: 代码里的「{token}」在设计表里找不到")
+    return problems
+
+
 def check_text_matches(items: list[tuple[str, dict]], code_desc: dict[tuple[str, str], tuple[str, str]]) -> list[str]:
     """The card text in the sheet and in C# must be the same sentence (numbers excepted)."""
     problems: list[str] = []
@@ -1224,9 +1263,11 @@ def main(argv: list[str]) -> int:
     problems += check_line_breaks(items, scan_code_line_breaks(src_dir))
     problems += check_stray_tokens(src_dir)
     problems += check_keywords(items, scan_code_keywords(src_dir))
-    problems += check_text_matches(items, scan_code_descriptions(src_dir))
+    code_desc = scan_code_descriptions(src_dir)
+    problems += check_text_matches(items, code_desc)
     problems += check_var_names(src_dir)
     problems += check_energy_icons(src_dir)
+    problems += check_literal_numbers(items, code_desc)
     problems += check_sentence_end(items)
     problems += check_units(items)
 
