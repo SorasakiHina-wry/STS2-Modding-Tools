@@ -151,9 +151,10 @@ if (Test-Path $pngDir) {
         }
     }
 
-    # 卡图：优先用压缩版 resources\png\cards-little\*.png -> images\portraits\（没有则退回原图）
-    $cardArtDir = Join-Path $ModRoot 'resources\png\cards-little'
+    # 卡图源：final-cards（cards + new-cards 合成压缩）优先，其次 cards-little，最后原图
+    $cardArtDir = Join-Path $ModRoot 'resources\png\final-cards'
 
+    if (-not (Test-Path $cardArtDir)) { $cardArtDir = Join-Path $ModRoot 'resources\png\cards-little' }
     if (-not (Test-Path $cardArtDir)) { $cardArtDir = Join-Path $ModRoot 'resources\png\cards' }
     if (Test-Path $cardArtDir) {
         New-Item -ItemType Directory -Force -Path (Join-Path $StageDir 'images\portraits') | Out-Null
