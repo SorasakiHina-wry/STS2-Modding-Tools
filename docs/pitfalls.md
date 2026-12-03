@@ -101,7 +101,7 @@ protected override HashSet<CardTag> CanonicalTags => new HashSet<CardTag> { Card
 - `tools/package.ps1` 按**顺序**拷贝图片：先原图兜底，再 `resources/png/derived/` 覆盖（哈希表无序会导致派生图被原图覆盖）；
 - 派生图由脚本生成：`prepare_icons.py`（头像/地图标记）、`prepare_vfx.py`（特效贴图规范化文件名）、`prepare_relic_outlines.py`（遗物剪影 = 小图 alpha 膨胀 2px）；
 - 每个角色 mod 的发布内容在 `dist/<角色名>/`；`dist/workshop/<角色名>/content/` 是它的副本，**不入库**，发版前手动覆盖；
-- 卡图数量多时统一用压缩版（`cards-little`），原图仅本地保留，不要一起打包。
+- 卡图数量多时统一用压缩版（`final-cards`，由 `prepare_final_cards.py` 从 `cards` + `new-cards` 合成）；原图仅本地保留，不要一起打包。
 
 ## 11. 工坊（Steam Workshop）
 
