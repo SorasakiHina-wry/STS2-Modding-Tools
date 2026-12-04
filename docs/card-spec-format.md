@@ -10,7 +10,7 @@
 > 查看当前待办（不会打印已实装的内容）：
 > ```powershell
 > $env:PYTHONUTF8='1'
-> D:\STS2\.python312\python.exe D:\STS2\mods-src\<角色mod>\tools\cardspec.py --todo
+> D:\STS2\.python312\python.exe D:\STS2\tools\cardspec.py -c <角色名> --todo
 > ```
 
 这份文档定义你写我读的卡牌格式。目标：**你写起来接近自然语言，我读起来能一对一翻译成代码**。
@@ -250,11 +250,14 @@ public sealed class ExampleStrike : CustomCardModel
 
 ## 7.5 你可以自己先跑一遍检查
 
+> 工具现在都在**共享工作区** `D:\STS2\tools\`（不再放在每个 mod 自己的目录下），用 `-c <角色名>` 指定角色。除了 `cardspec`，还有 `design_check.py`（设计表↔代码文本）与 `fix_sentence_breaks.py`（缺 `<br>` 检查）。
+
+
 填完直接跑这个（不需要我）：
 
 ```powershell
 $env:PYTHONUTF8='1'
-D:\STS2\.python312\python.exe D:\STS2\mods-src\<角色mod>\tools\cardspec.py
+D:\STS2\.python312\python.exe D:\STS2\tools\cardspec.py -c <角色名>
 ```
 
 它会告诉你：解析到几张卡、各稀有度/类型分布、以及所有填错的地方，例如：
@@ -810,7 +813,7 @@ await PowerCmd.Apply<XPower>(ctx, Owner.Creature, 1m, Owner.Creature, this);
 
 ```powershell
 $env:PYTHONUTF8='1'
-D:\STS2\.python312\python.exe D:\STS2\mods-src\<角色mod>\tools\cardspec.py
+D:\STS2\.python312\python.exe D:\STS2\tools\cardspec.py -c <角色名>
 ```
 
 新增的校验：

@@ -1,6 +1,10 @@
 # 《杀戮尖塔2》角色 Mod 工具链审计
 
 审计时间：2026-11-05  
+
+> ⚠️ **历史快照（2026-11-05）**：本文记录的是当时的工具链与环境限制，**其中工具清单、路径、以及「TLS 全断 / 游戏目录写不进去 / MCP build_mod 必挂」等限制都已过时**。
+> 现行工具在 `D:\STS2\tools\`（`cardspec.py` / `design_check.py` / `fix_sentence_breaks.py` / `prepare_final_cards.py` / `package.ps1` …），工作流程见 [agent-workflow.md](agent-workflow.md) 与 [card-spec-format.md](card-spec-format.md)。
+
 游戏版本：**v0.111.0**（commit 41cef1ea，2026-08-13）  
 引擎：Godot 4.5.1 C# / .NET 9 / Harmony 2.4.2  
 工作区：`D:\STS2`
