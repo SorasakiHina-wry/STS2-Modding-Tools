@@ -96,6 +96,8 @@ protected override HashSet<CardTag> CanonicalTags => new HashSet<CardTag> { Card
 - 备注只写「已实装」，不要把给智能体的长指令留在表里。
 - **`fix_sentence_breaks.py`**：检查/补齐「非尾句句号后缺 `<br>`」的问题，并同步 C# 的 `\n`（`--dry-run` 只报告）。
 - **能量图标为什么显示成原版（铁甲战士）球**：`CardModel.GetDescriptionForPile` 里的`EnergyIconHelper.GetPrefix(this)` 会被 JIT 内联，Harmony 补丁拦不到 → 正文写成`sprite_fonts/ironclad_energy_icon.png`；该路径启动时已被缓存，自己注册的 `ResourceFormatLoader` 根本不会被询问。做法是**在返回描述的字符串上**替换成 `saria` 路径，并同时覆盖三个入口：`GetDescriptionForPile(PileType, Creature)`、`GetDescriptionForPile(PileType, DescriptionPreviewType, Creature)`（私有枚举参数，用 `HarmonyTargetMethods` + `AccessTools.Inner` 反射）、`GetDescriptionForUpgradePreview()`。
+- **能量图标的拦截必须限定自己的前缀**：`[img]` 正则、`ResourceFormatLoader`、全局前缀改写只要有一条没限定 `saria`，
+  原版角色（铁甲战士等）的卡面就会一起变成塞雷娅的能量球。改完务必用原版角色进一局验证。
 - **不要在 `RichTextLabel.Text` 里留下占位符**：`SetTextAutoSize` 会改写 `Text`，而 `Clear()/AppendText()/AddImage()` 不会同步回 `Text`；牌堆/商店重新解析 `Text` 时会把占位符（例如 `OO`）直接画出来。需要占位测量时，测完必须把 `Text` 换回不含占位符的安全文本。
 
 ## 10. 打包与资源
