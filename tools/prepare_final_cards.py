@@ -9,6 +9,9 @@ Rules
 
 Usage:
     python tools/prepare_final_cards.py -c saria
+
+日常维护请用 tools/final_cards_sync.py（带来源清单、只重建有变化的卡）：
+    python tools/final_cards_sync.py -c saria --apply
 """
 from __future__ import annotations
 
