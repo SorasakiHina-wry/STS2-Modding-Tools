@@ -997,7 +997,7 @@ VAR_NAME_ALIAS = {"DamageVar": "Damage", "BlockVar": "Block", "CardsVar": "Cards
                   "EnergyVar": "Energy", "RepeatVar": "Repeat", "HpLossVar": "HpLoss"}
 VAR_BUILTIN = {"Amount", "energyPrefix", "singleStarIcon", "IfUpgraded", "Name", "ApplierName"}
 # 由卡片自己在 AddExtraArgsToDescription 里注入的变量（字符串，可能是空串）
-VAR_INJECTED = {"ReturnNote", "InCombat", "OnTable", "IsTargeting", "TargetType", "GainsBlock", "IsOstyAlive"}
+VAR_INJECTED = {"ReturnNote", "HitNote", "InCombat", "OnTable", "IsTargeting", "TargetType", "GainsBlock", "IsOstyAlive"}
 
 
 def check_var_names(src_dir: Path) -> list[str]:

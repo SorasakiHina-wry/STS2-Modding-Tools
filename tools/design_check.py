@@ -53,6 +53,7 @@ def shape(text: str, upgraded: bool) -> str:
 
     text = IFUP_RE.sub(unpick, text)
     text = text.replace("{ReturnNote}", "")
+    text = text.replace("{HitNote}", "")
     # 能量占位（energyIcons）会渲染成图标，设计表写成「N点能量」，统一成 #点能量
     text = re.sub(r"\{[^{}]*:energyIcons\(\)\}", "#点能量", text)
     text = text.replace("<br>", "\n")
