@@ -215,6 +215,21 @@ def card_sources(p) -> dict[str, str]:
     return sources
 
 
+def find_extras(game_dir: Path, char: str, mapping: dict[Path, Path]) -> list[Path]:
+    """游戏目录里有、但映射表里没有来源的文件（孤立文件）。"""
+    mod = game_dir / "mods" / char
+    mapped = set(mapping)
+    extras: list[Path] = []
+    for sub, pattern in (("images", "*.png"), ("audio", "*.ogg"), ("spine", "*")):
+        root = mod / sub
+        if not root.exists():
+            continue
+        for f in root.rglob(pattern):
+            if f.is_file() and f not in mapped:
+                extras.append(f)
+    return sorted(extras)
+
+
 def check(p, game_dir: Path | None) -> int:
     old = load_manifest(p).get("files", {})
     cur = resource_files(p)
@@ -248,12 +263,7 @@ def check(p, game_dir: Path | None) -> int:
                 missing.append((src, dst))
             elif sha256(dst) != sha256(src):
                 stale.append((src, dst))
-        mapped_dsts = set(mapping)
-        images = game_dir / "mods" / p.character / "images"
-        if images.exists():
-            for f in images.rglob("*.png"):
-                if f not in mapped_dsts:
-                    extra.append(f)
+        extra = find_extras(game_dir, p.character, mapping)
         if missing:
             problems.append(f"游戏目录缺少 {len(missing)} 个文件：")
             problems += [f"  ? {d.relative_to(game_dir)}" for _, d in missing]
@@ -317,6 +327,23 @@ def deploy(p, game_dir: Path) -> int:
     return 0
 
 
+def prune(p, game_dir: Path) -> int:
+    """删除游戏目录里没有来源的孤立文件（images / audio / spine）。"""
+    if not game_dir.exists():
+        print(f"游戏目录不存在：{game_dir}")
+        return 1
+    mapping = deploy_map(p, game_dir)
+    extras = find_extras(game_dir, p.character, mapping)
+    if not extras:
+        print("没有孤立文件。")
+        return 0
+    for f in extras:
+        print(f"  - {f.relative_to(game_dir)}")
+        f.unlink()
+    print(f"已删除 {len(extras)} 个孤立文件。")
+    return 0
+
+
 def report(p) -> int:
     old = load_manifest(p).get("files", {})
     cur = resource_files(p)
@@ -343,6 +370,7 @@ def main() -> int:
     parser = add_character_arg()
     parser.add_argument("--apply", action="store_true", help="重跑需要更新的派生脚本并重写清单")
     parser.add_argument("--deploy", action="store_true", help="把有变化的素材复制到游戏目录")
+    parser.add_argument("--prune", action="store_true", help="删除游戏目录里没有来源的孤立文件")
     parser.add_argument("--report", action="store_true", help="只汇总，不检查")
     parser.add_argument("--game-dir", type=Path, default=DEFAULT_GAME_DIR)
     args = parser.parse_args()
@@ -360,6 +388,10 @@ def main() -> int:
         return report(p)
     if args.deploy:
         rc = deploy(p, args.game_dir)
+        if rc != 0:
+            return rc
+    if args.prune:
+        rc = prune(p, args.game_dir)
         if rc != 0:
             return rc
     return check(p, args.game_dir if args.game_dir.exists() else None)
