@@ -205,6 +205,16 @@ def deploy_map(p, game_root: Path) -> dict[Path, Path]:
     return targets
 
 
+def card_sources(p) -> dict[str, str]:
+    """每张卡当前用的是 new-cards 还是 cards（供 final-cards 追溯）。"""
+    cards_dir = p.png / "cards"
+    new_dir = p.png / "new-cards"
+    sources = {}
+    for src in sorted(cards_dir.glob("*.png")):
+        sources[src.stem] = "new-cards" if (new_dir / src.name).exists() else "cards"
+    return sources
+
+
 def check(p, game_dir: Path | None) -> int:
     old = load_manifest(p).get("files", {})
     cur = resource_files(p)
@@ -282,6 +292,7 @@ def apply(p) -> int:
     manifest = {
         "version": MANIFEST_VERSION,
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "cards_sources": card_sources(p),
         "files": dict(sorted(cur.items())),
     }
     manifest_path(p).write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -317,8 +328,14 @@ def report(p) -> int:
     for key in sorted(groups):
         print(f"  {key}: {groups[key]}")
     cards = [k for k in cur if k.startswith("png/final-cards/")]
-    from_cards = [k for k in cards if not Path(k.replace("final-cards", "new-cards")).parent]  # placeholder
     print(f"  final-cards: {len(cards)} 张")
+    sources = card_sources(p)
+    if sources:
+        new_count = sum(1 for v in sources.values() if v == "new-cards")
+        old_names = [n for n, v in sources.items() if v == "cards"]
+        print(f"  卡图来源: new-cards {new_count} 张，cards {len(old_names)} 张")
+        if old_names:
+            print("  仍在用 cards 旧图: " + ", ".join(old_names))
     return 0
 
 
