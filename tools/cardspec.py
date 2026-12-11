@@ -35,9 +35,13 @@ from _jsonio import (  # noqa: E402
     build_envelope,
     emit,
     enable_utf8_stdout,
+    filter_issues,
     issue,
+    parse_issue_filters,
     parse_json_mode,
+    parse_json_out,
     resolve_character,
+    usage_error,
 )
 
 PROJECT = project_from_argv()
@@ -239,7 +243,7 @@ def _resolve_kind(name: str, bases_of: dict[str, str], seen: set[str] | None = N
 
 
 def scan_code_index(src_dir: Path) -> dict[tuple[str, str], dict]:
-    """(kind, title) -> {file, description, keywords, breaks} for every model class."""
+    """(kind, title) -> {file, class, description, keywords, breaks} for every model class."""
     if not src_dir.exists():
         return {}
     files = []
@@ -265,11 +269,38 @@ def scan_code_index(src_dir: Path) -> dict[tuple[str, str], dict]:
             kw_idx = chunk.find("CanonicalKeywords")
             index.setdefault((_resolve_kind(name, bases_of), tm.group(1).strip()), {
                 "file": str(path.relative_to(src_dir.parent)),
+                "class": name,
                 "description": dm.group(1) if dm else None,
                 "keywords": set(re.findall(r"CardKeyword\.(\w+)", chunk[kw_idx:kw_idx + 400])) if kw_idx >= 0 else set(),
                 "breaks": dm.group(1).count("\\n") if dm else 0,
             })
     return index
+
+
+POWER_REF_RES = (
+    re.compile(r"PowerCmd\.(?:Apply|TryApply)<(\w+)>"),
+    re.compile(r"GetPower<(\w+)>"),
+    re.compile(r"FromPower<(\w+)>"),
+    re.compile(r"PowerVar<(\w+)>"),
+)
+
+
+def scan_power_refs(src_dir: Path) -> set[str]:
+    """代码里被引用到的 power 类名集合（Apply / GetPower / FromPower / PowerVar）。
+
+    卡面文字不一定写状态原词（原版也这样），所以「有没有被用到」只能看代码引用。
+    """
+    refs: set[str] = set()
+    if not src_dir.exists():
+        return refs
+    for path in src_dir.rglob("*.cs"):
+        try:
+            text = path.read_text(encoding="utf-8-sig")
+        except Exception:
+            continue
+        for pattern in POWER_REF_RES:
+            refs.update(pattern.findall(text))
+    return refs
 
 
 def scan_code_titles(src_dir: Path) -> dict[str, str]:
@@ -805,13 +836,13 @@ def validate_mechanics(mechs: list[dict]) -> list[dict]:
 
 
 def cross_check(
-    cards: list[dict], powers: list[dict], mechs: list[dict], relics: list[dict]
+    cards: list[dict], powers: list[dict], mechs: list[dict], relics: list[dict],
+    code_index: dict[tuple[str, str], dict], power_refs: set[str],
 ) -> tuple[list[dict], list[dict]]:
     """Card/relic text may only reference defined powers; report unused definitions."""
     problems: list[dict] = []
     infos: list[dict] = []
     defined = {p["name"] for p in powers if p["name"].strip()}
-    used_powers: set[str] = set()
     used_mechs: set[str] = set()
 
     def check_statuses(text: str, where: str, fields: dict) -> None:
@@ -820,13 +851,12 @@ def cross_check(
             if name in VANILLA_STATUS or name.lower() in VANILLA_EN:
                 continue
             if name in defined:
-                used_powers.add(name)
-            else:
-                problems.append(issue(
-                    "DESIGN_UNDEFINED_STATUS",
-                    f"{where}: 用到了未定义的「{name}」——请先写进 powers.md，或改用原版状态",
-                    field="描述", actual=name,
-                    hint="先在设计表 powers.md 补一条，再写代码", **fields))
+                continue
+            problems.append(issue(
+                "DESIGN_UNDEFINED_STATUS",
+                f"{where}: 用到了未定义的「{name}」——请先写进 powers.md，或改用原版状态",
+                field="描述", actual=name,
+                hint="先在设计表 powers.md 补一条，再写代码", **fields))
 
     for c in cards:
         if c["disabled"] or not c["name"].strip() or c.get("status") == "待删除":
@@ -850,12 +880,23 @@ def cross_check(
             if m["name"].strip() and m["name"] in text:
                 used_mechs.add(m["name"])
 
+    # 「有没有被用到」看代码引用，不看卡面文字 —— 原版卡面同样可以不写状态原词。
+    # 还没写实现的 power（表里有、src 里没有）由状态标记那几个检查负责，这里不重复报。
     for p in powers:
-        if p["name"].strip() and p["name"] not in used_powers:
-            infos.append(issue(
-                "POWER_UNUSED",
-                f"powers.md: 「{p['name']}」还没有任何卡牌或遗物引用",
-                sheet=SHEET_OF["power"], kind="powers", entry=p["name"], line=p["line"]))
+        name = p["name"].strip()
+        if not name:
+            continue
+        info = code_index.get(("power", name))
+        if info is None:
+            continue
+        if info.get("class") and info["class"] in power_refs:
+            continue
+        infos.append(issue(
+            "POWER_UNUSED",
+            f"powers.md: 「{name}」还没有任何卡牌或遗物引用",
+            sheet=SHEET_OF["power"], kind="powers", entry=name, line=p["line"],
+            path=info.get("file"),
+            hint=f"代码里没有任何 Apply<{info.get('class')}> / PowerVar<{info.get('class')}> 引用"))
     for m in mechs:
         if m["name"].strip() and m["name"] not in used_mechs:
             infos.append(issue(
@@ -1318,14 +1359,17 @@ def run_checks(
     relic_problems, relic_infos = validate_relics(relics)
     card_problems, card_infos = validate_cards(cards)
     problems = card_problems + validate_powers(powers) + validate_mechanics(mechs) + relic_problems
-    cross_problems, infos = cross_check(cards, powers, mechs, relics)
+
+    # code_index 在 cross_check 之前建好：判断 power「有没有被用到」要看代码引用
+    src_dir = design_dir.parent / "src"
+    code_index = scan_code_index(src_dir)
+    cross_problems, infos = cross_check(cards, powers, mechs, relics,
+                                        code_index, scan_power_refs(src_dir))
     problems += cross_problems
     infos += relic_infos
     infos += card_infos
 
     # ---- workflow queue (已实装 / 待实装 / 待修改 / 待删除) ----
-    src_dir = design_dir.parent / "src"
-    code_index = scan_code_index(src_dir)
     items: list[tuple[str, dict]] = (
         [("cards", c) for c in cards]
         + [("powers", p) for p in powers]
@@ -1370,6 +1414,11 @@ def _json_pending_buckets(
     }
 
 
+def _public_entry(item: dict) -> dict:
+    """去掉 `_raw`（全量 data 里每个字段都已经单独暴露，`_raw` 只是重复一遍原文）。"""
+    return {key: value for key, value in item.items() if key != "_raw"}
+
+
 def run_json(
     mode: str,
     argv: list[str],
@@ -1384,6 +1433,9 @@ def run_json(
     active_mechs: list[dict],
     active_relics: list[dict],
     counts: dict,
+    out: Path | None = None,
+    only_errors: bool = False,
+    codes: set[str] | None = None,
 ) -> int:
     tool = "cardspec"
     src_dir = design_dir.parent / "src"
@@ -1392,25 +1444,30 @@ def run_json(
         data = _json_pending_buckets(active_cards, active_powers, active_mechs,
                                      active_relics, scan_code_index(src_dir))
         return emit(build_envelope(tool=tool, character=character, command="pending",
-                                   issues=[], data=data, counts=counts))
+                                   issues=[], data=data, counts=counts), out)
 
     if "--changed" in argv:
         changes, error = collect_changed(design_dir)
         return emit(build_envelope(
             tool=tool, character=character, command="changed", issues=[],
-            data={"sheets": changes or {}, "in_git": error is None}, counts=counts))
+            data={"sheets": changes or {}, "in_git": error is None}, counts=counts), out)
 
     problems, infos, _items, _code_index = run_checks(cards, powers, mechs, relics, design_dir)
+    # 过滤只收窄「展示集」；ok / summary.errors 始终按完整集合算，免得门禁被过滤参数骗过去
+    all_issues = problems + infos
+    shown = filter_issues(all_issues, only_errors=only_errors, codes=codes)
     data = None
     if mode == "full":
-        data = {"cards": active_cards, "powers": active_powers,
-                "mechanics": active_mechs, "relics": active_relics}
+        data = {"cards": [_public_entry(c) for c in active_cards],
+                "powers": [_public_entry(p) for p in active_powers],
+                "mechanics": [_public_entry(m) for m in active_mechs],
+                "relics": [_public_entry(r) for r in active_relics]}
     return emit(build_envelope(
         tool=tool, character=character, command="check",
-        issues=problems + infos, data=data, counts=counts,
+        issues=all_issues, shown=shown, data=data, counts=counts,
         # summary 模式只给计数：问题清单要么用 --json=issues 拿，要么用 --json 拿全量。
         include_issues=mode != "summary",
-    ))
+    ), out)
 
 
 # --------------------------------------------------------------------------- main
@@ -1422,11 +1479,13 @@ def main(argv: list[str]) -> int:
     for a in argv[1:]:
         if skip_next:
             skip_next = False
-        elif a in ("-c", "--character"):
+        elif a in ("-c", "--character", "--json-out"):
             skip_next = True
         elif not a.startswith("--"):
             args.append(a)
     json_mode = parse_json_mode(argv)
+    json_out = parse_json_out(argv)
+    only_errors, codes = parse_issue_filters(argv)
     todo_only = "--todo" in argv
     default_dir = PROJECT / "design"
     cards_path = Path(args[0]) if args else default_dir / "cards.md"
@@ -1436,6 +1495,8 @@ def main(argv: list[str]) -> int:
     if json_mode:
         enable_utf8_stdout()
         character = resolve_character(argv)
+    elif json_out is not None or only_errors or codes:
+        usage_error("--json-out / --only-errors / --code 只能和 --json 一起用")
 
     if not cards_path.exists():
         if json_mode:
@@ -1444,7 +1505,7 @@ def main(argv: list[str]) -> int:
                 issues=[issue("SHEETS_NOT_FOUND", f"路径不存在：{cards_path}",
                               path=cards_path,
                               hint="用 -c/--character 指定角色（例如 -c saria）")],
-                counts={}))
+                counts={}), json_out)
         raise SystemExit(
             f"路径不存在：{cards_path}"
             f"（角色 {PROJECT.parent.parent.name}；用 -c/--character 指定角色）"
@@ -1466,6 +1527,7 @@ def main(argv: list[str]) -> int:
             active_cards, active_powers, active_mechs, active_relics,
             counts={"cards": len(active_cards), "powers": len(active_powers),
                     "mechanics": len(active_mechs), "relics": len(active_relics)},
+            out=json_out, only_errors=only_errors, codes=codes,
         )
 
     items_for_modes: list[tuple[str, dict]] = (

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from typing import NoReturn
@@ -97,6 +98,10 @@ CODES: dict[str, tuple[str, str]] = {
     "CODE_STRAY_BR": ("error", "C# 里出现了 <br>，必须写成 \\n"),
     "CODE_UNDECLARED_VAR": ("error", "描述里的 {Var} 不是本类声明过的变量"),
     "CODE_ENERGY_ICON_MISSING": ("error", "描述里的「N点能量」没有用能量图标占位"),
+    # ---- 构建产物 ----
+    "ASSETS_NOT_FOUND": ("error", "找不到 PCK 的输入目录（assets/）"),
+    "PCK_OUT_OF_DATE": ("error", "PCK 不存在或输入已变化，需要重建"),
+    "PCK_BUILD_FAILED": ("error", "PCK 构建失败"),
 }
 
 _KIND_SINGULAR = {
@@ -213,11 +218,19 @@ def build_envelope(
     artifacts=None,
     counts: dict | None = None,
     include_issues: bool = True,
+    shown: list[dict] | None = None,
 ) -> dict:
+    """组信封。
+
+    ``issues`` 是**完整**问题集，`ok` / `summary.errors` 永远由它算 —— 过滤参数不能把门禁骗过去。
+    ``shown`` 是过滤后要展示的子集（不给则等于 ``issues``）；`summary.shown` 记录展示了多少条。
+    """
     issues = list(issues)
+    displayed = list(issues if shown is None else shown)
     by_severity = severity_counts(issues)
     summary: dict = dict(counts or {})
     summary["issues"] = len(issues)
+    summary["shown"] = len(displayed)
     summary["errors"] = by_severity["error"]
     summary["warnings"] = by_severity["warn"]
     summary["infos"] = by_severity["info"]
@@ -231,7 +244,7 @@ def build_envelope(
         "summary": summary,
     }
     if include_issues:
-        envelope["issues"] = issues
+        envelope["issues"] = displayed
     if data is not None:
         envelope["data"] = data
     if changed is not None:
@@ -245,14 +258,75 @@ def exit_code_for(envelope: dict) -> int:
     return EXIT_OK if envelope.get("ok") else EXIT_ISSUES
 
 
-def emit(envelope: dict) -> int:
-    """把信封写到 stdout，返回对应退出码。"""
+def emit(envelope: dict, out: "Path | None" = None) -> int:
+    """把信封写到 stdout（需要时同时写 ``out`` 文件），返回对应退出码。
+
+    ``out`` 由 ``--json-out`` 给出：工具自己以 UTF-8 + LF 写文件，
+    绕开 Windows PowerShell 5.1 里 ``>`` 会把 stdout 变成 UTF-16 的坑。
+    """
     enable_utf8_stdout()
-    print(json.dumps(envelope, ensure_ascii=False, indent=2))
+    text = json.dumps(envelope, ensure_ascii=False, indent=2)
+    if out is not None:
+        path = Path(out)
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text + "\n", encoding="utf-8", newline="\n")
+        except OSError as exc:
+            print(f"写入 --json-out 失败：{path}（{exc}）", file=sys.stderr)
+            return EXIT_INTERNAL
+    print(text)
     return exit_code_for(envelope)
 
 
 # --------------------------------------------------------------------------- 参数约定
+
+
+def parse_json_out(argv: list[str] | None = None) -> "Path | None":
+    """解析 --json-out <path> / --json-out=<path>；没有则 None。"""
+    args = list(sys.argv[1:] if argv is None else argv)
+    for index, token in enumerate(args):
+        if token == "--json-out":
+            if index + 1 >= len(args):
+                usage_error("--json-out 需要一个文件路径")
+            return Path(args[index + 1])
+        if token.startswith("--json-out="):
+            value = token.split("=", 1)[1].strip()
+            if not value:
+                usage_error("--json-out 需要一个文件路径")
+            return Path(value)
+    return None
+
+
+def parse_issue_filters(argv: list[str] | None = None) -> tuple[bool, set[str] | None]:
+    """解析 --only-errors 与 --code=CODE1,CODE2，返回 (only_errors, codes)。"""
+    args = list(sys.argv[1:] if argv is None else argv)
+    only_errors = "--only-errors" in args
+    codes: set[str] | None = None
+    for token in args:
+        if token == "--code":
+            usage_error("--code 需要逗号分隔的列表，例如 --code=POWER_UNUSED,RELIC_RARITY_THIN")
+        if token.startswith("--code="):
+            raw = token.split("=", 1)[1]
+            codes = {part.strip() for part in re.split(r"[,\s]+", raw) if part.strip()}
+            if not codes:
+                usage_error("--code 不能是空列表")
+    if codes:
+        unknown = sorted(codes - set(CODES))
+        if unknown:
+            usage_error(f"未登记的 code：{'、'.join(unknown)}（见 docs/tool-json.md 第 6 节）")
+    return only_errors, codes
+
+
+def filter_issues(
+    issues: list[dict], only_errors: bool = False, codes: set[str] | None = None
+) -> list[dict]:
+    """按 --only-errors / --code 收窄展示集（不影响 ok 与 summary 的统计）。"""
+    result = list(issues)
+    if only_errors:
+        result = [item for item in result if item["severity"] == "error"]
+    if codes:
+        result = [item for item in result if item["code"] in codes]
+    return result
 
 
 def explicit_character(argv: list[str] | None = None) -> str | None:

@@ -29,7 +29,10 @@ from _jsonio import (  # noqa: E402
     build_envelope,
     emit,
     enable_utf8_stdout,
+    filter_issues,
     issue,
+    parse_issue_filters,
+    parse_json_out,
     resolve_character,
     usage_error,
 )
@@ -122,7 +125,16 @@ def main() -> int:
         "--json", nargs="?", const="full", default=None,
         help="输出 JSON 信封：--json / --json=issues / --json=summary",
     )
+    # 这三个只登记给 argparse 认（真正的解析在 _jsonio，与 cardspec 共用一套）
+    parser.add_argument("--json-out", metavar="PATH", default=None,
+                        help="同时把信封以 UTF-8 写入该文件")
+    parser.add_argument("--only-errors", action="store_true", help="只展示 error 级 issue")
+    parser.add_argument("--code", metavar="CODES", default=None,
+                        help="只展示指定 code（逗号分隔）")
     args = parser.parse_args()
+
+    json_out = parse_json_out()
+    only_errors, codes = parse_issue_filters()
 
     if args.json is not None:
         if args.json not in JSON_MODES:
@@ -130,6 +142,8 @@ def main() -> int:
         enable_utf8_stdout()
         # 与 cardspec 同一条规则：机器消费者不允许静默落到默认角色
         args.character = resolve_character(sys.argv)
+    elif json_out is not None or only_errors or codes:
+        usage_error("--json-out / --only-errors / --code 只能和 --json 一起用")
 
     p = paths(args.character)
     if not p.design.is_dir():
@@ -138,7 +152,7 @@ def main() -> int:
                 tool="design_check", character=args.character, command="check",
                 issues=[issue("SHEETS_NOT_FOUND", f"找不到设计表目录：{p.design}",
                               path=p.design, hint="用 -c/--character 指定角色")],
-                counts={}))
+                counts={}), json_out)
         raise SystemExit(f"找不到设计表目录：{p.design}")
 
     cards = [c for c in design_entries(io.open(p.design / "cards.md", encoding="utf-8").read(), "card")
@@ -208,12 +222,14 @@ def main() -> int:
     check_category("relic", "relics", relics, False)
 
     if args.json is not None:
+        all_issues = problems + info
+        shown = filter_issues(all_issues, only_errors=only_errors, codes=codes)
         return emit(build_envelope(
             tool="design_check", character=args.character, command="check",
-            issues=problems + info,
+            issues=all_issues, shown=shown,
             counts={"cards": len(cards), "powers": len(powers), "relics": len(relics)},
             include_issues=args.json != "summary",
-        ))
+        ), json_out)
 
     print(f"角色 {args.character}：卡牌 {len(cards)} 条、状态 {len(powers)} 条、遗物 {len(relics)} 条")
     if info:

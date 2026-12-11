@@ -217,3 +217,22 @@ esources/png/powers/ProbeArmPower.png，
 - 每个角色 mod 各有自己的工坊条目，条目 ID 记录在 `dist/workshop/<角色名>/mod_id.txt`；
   首次发布前保持 `private`（示例：条目 ID 形如一串数字，以该文件为准，不要写进文档正文）；
 - 默认语言槽放**简体中文**（`steam/zh_cn/`），英文等其他语言由用户在网页端补。
+
+## 16. 工具链归属与产物交付（2026-12-11 起）
+
+- **`tools/` 由工具会话维护。** 内容会话**不直接改**；发现问题写到
+  `.tmp/toolchain-gaps-<角色>.md`，每条按固定格式：`P0/P1/P2` 级别 + 现象 + 影响 + 建议
+  + **复现命令** + **期望输出**，由工具会话排期。
+- **机器读工具输出一律走 `--json`**（约定见 [`tool-json.md`](tool-json.md)），
+  不要 grep 中文输出再自己猜语义。日常用 `--json=issues`（带 `code`/`entry`/`line`），
+  门禁看 `ok` 或 `summary.errors`。
+- **构建产物由脚本写入，不手工 `Copy-Item`。**
+  - `images/` `spine/` `audio/`：由 `python tools/assets_sync.py -c <角色> --deploy`
+    从 `resources/` 写入游戏目录；
+  - `dll` / `pck` / `mod_manifest.json`：由构建 / 打包产物写入
+    （`tools/apply.ps1`、`tools/package.ps1`）；
+  - 手工拷贝会产生「代码更新了、文本没变」这类静默漂移（2026-12-11 实际踩过：
+    游戏里的 `saria.pck` 是手工拷贝的新包，而 `build\saria.pck` 是 16 天前的旧包）。
+- **PCK 不再入库**：`build/` 视为构建产物（`*.pck` 与其 `.inputs.json` 不入库，
+  各角色仓库自己在 `.gitignore` 里排除）。`python tools/build_pck.py -c <角色>`
+  按内容哈希决定要不要重建。

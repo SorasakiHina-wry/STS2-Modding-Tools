@@ -25,6 +25,8 @@ $Manifest   = Get-Content (Join-Path $ProjectDir 'mod_manifest.json') -Raw -Enco
 $Version    = $Manifest.version
 $HasPck     = -not ($Manifest.PSObject.Properties.Name -contains 'has_pck') -or [bool]$Manifest.has_pck
 
+$py = if ($env:STS2_PYTHON) { $env:STS2_PYTHON } else { 'python' }
+
 Write-Host "[1/5] 编译 Release ..."
 Push-Location $ProjectDir
 try {
@@ -34,20 +36,21 @@ try {
 
 $dll = Join-Path $ProjectDir "bin\Release\$Character.dll"
 $pck = Join-Path $ProjectDir "build\$Character.pck"
+
+# PCK 只装 spine 与本地化 JSON；输入是否变化看内容哈希（build_pck 自己判断，不看 mtime）。
+# 以前这一步只写 Warning，结果能静默打出旧 PCK —— 改成失败即中止。
+if ($HasPck) {
+    Write-Host "[1.5/5] 检查 / 重建 PCK ..."
+    & $py (Join-Path $PSScriptRoot 'build_pck.py') -c $Character
+    if ($LASTEXITCODE -ne 0) { throw "PCK 需要重建但构建失败（见 build\$Character.pck.inputs.json）" }
+} else {
+    Write-Host "manifest 标记 has_pck=false：跳过 PCK"
+}
+
 $required = @($dll)
 if ($HasPck) { $required += $pck }
 foreach ($f in $required) {
     if (-not (Test-Path $f)) { throw "缺少文件：$f" }
-}
-if (-not $HasPck) { Write-Host "manifest 标记 has_pck=false：跳过 PCK" }
-
-# PCK 比 assets 旧时提醒（PCK 只装 spine 与本地化 JSON，改卡不改它）
-$assetsDir = Join-Path $ProjectDir 'assets'
-if (Test-Path $assetsDir) {
-    $newest = Get-ChildItem $assetsDir -Recurse -File | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-    if ($HasPck -and $newest -and $newest.LastWriteTime -gt (Get-Item $pck).LastWriteTime) {
-        Write-Warning "assets\ 比 build\$Character.pck 新（$($newest.Name)），PCK 可能需要重新打包。"
-    }
 }
 
 Write-Host "[2/5] 准备 dist\$Character ..."
@@ -79,10 +82,8 @@ $imageMap = @(
 # 派生图缺失时自动生成（需要 Pillow；可用环境变量 STS2_PYTHON 指定解释器）
 $derivedDir = Join-Path $pngDir 'derived'
 if (-not (Test-Path (Join-Path $derivedDir "map_marker_$Character.png"))) {
-    $py = if ($env:STS2_PYTHON) { $env:STS2_PYTHON } else { $env:SARIA_PYTHON }
-    if (-not $py) { $py = 'python' }
     Write-Host "派生图标缺失，先运行 tools\prepare_icons.py ..."
-    & $py (Join-Path $PSScriptRoot 'prepare_icons.py')
+    & $py (Join-Path $PSScriptRoot 'prepare_icons.py') -c $Character
     if ($LASTEXITCODE -ne 0) { throw "prepare_icons.py 失败（请设置 STS2_PYTHON 指向带 Pillow 的 python）" }
 }
 
@@ -201,6 +202,29 @@ Write-Host "[5/5] 打包 zip ..."
 $zipPath = Join-Path $DistDir ("$Character-$Version.zip")
 if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
 Compress-Archive -Path $StageDir -DestinationPath $zipPath -CompressionLevel Optimal
+
+# zip 里的 PCK 必须和刚构建的完全一致（Compress-Archive 不会悄悄替换，但路径/命名错就会）
+if ($HasPck) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $archive = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
+    try {
+        $entryName = "$Character/$Character.pck"
+        # PS 5.1 的 Compress-Archive 写的是反斜杠分隔，统一成 / 再比
+        $entry = $archive.Entries | Where-Object { $_.FullName.Replace('\', '/') -eq $entryName }
+        if (-not $entry) { throw "zip 里找不到 $entryName" }
+        $sha = [System.Security.Cryptography.SHA256]::Create()
+        try {
+            $stream = $entry.Open()
+            try { $zipHash = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') }
+            finally { $stream.Dispose() }
+        } finally { $sha.Dispose() }
+    } finally { $archive.Dispose() }
+    $pckHash = (Get-FileHash $pck -Algorithm SHA256).Hash
+    if ($zipHash -ne $pckHash) {
+        throw "zip 内的 PCK 与 build\$Character.pck 不一致（zip=$($zipHash.Substring(0,16)) build=$($pckHash.Substring(0,16))）"
+    }
+    Write-Host "  PCK 校验通过：sha256 $($pckHash.Substring(0,16))…"
+}
 
 $sizeMb = [Math]::Round((Get-ChildItem $StageDir -Recurse -File | Measure-Object Length -Sum).Sum / 1MB, 2)
 Write-Host ""

@@ -124,3 +124,21 @@ protected override HashSet<CardTag> CanonicalTags => new HashSet<CardTag> { Card
 - 改完 dll 必须**重启游戏**；日志在 `%APPDATA%\SlayTheSpire2\logs\godot.log`，按 `[<角色前缀>]` 过滤；
 - 调试入口：MCP bridge（`bridge_get_full_state` / `bridge_console` / `bridge_capture_screenshot`）；控制台添加自定义内容用 `<角色前缀>-<大写蛇形>` 的 ID 形式（示例：`relic add EXAMPLE-WORK_BADGE`）；
 - 设计表是唯一事实来源：先改表、再改代码、再 `cardspec` 校验、最后 `tag_implemented`。
+
+## 13. `tools/*.ps1` 必须保留 UTF-8 BOM
+
+**现象**：改过某个 `.ps1` 之后，PowerShell 5.1 直接报语法错误（`意外的标记"…"`），
+或者中文字符串全变乱码。
+
+**原因**：本机是 Windows PowerShell 5.1，它按 **ANSI（cp936）** 读没有 BOM 的 `.ps1`。
+`package.ps1` / `apply.ps1` / `deploy.ps1` 里都有中文，靠文件头的 UTF-8 BOM（`EF BB BF`）才能正确解析。
+编辑器/脚本工具默认写「UTF-8 无 BOM」，一保存就把 BOM 丢了。
+
+**做法**：
+
+- 改完 `.ps1` 一定要检查文件头三字节是不是 `EF BB BF`；
+- 用 Python 补回：`p.write_bytes(b'\xef\xbb\xbf' + p.read_bytes())`；
+- 验证解析：
+  `[System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path tools\package.ps1),[ref]$null,[ref]$e)`
+  然后看 `$e.Count` 是否为 0；
+- 纯 ASCII 的脚本（如 `build.ps1`）没有 BOM 也能解析，但**不要**因此把已有 BOM 去掉。

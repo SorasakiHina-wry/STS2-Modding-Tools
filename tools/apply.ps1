@@ -43,7 +43,7 @@ if ($running) {
 }
 
 Write-Host '==> 3/3 部署' -ForegroundColor Cyan
-& (Join-Path $PSScriptRoot 'deploy.ps1')
+& (Join-Path $PSScriptRoot 'deploy.ps1') -Character $Character
 
 $item = Get-Item $Dll
 Write-Host ("完成：{0} 字节，{1:yyyy-MM-dd HH:mm:ss}" -f $item.Length, $item.LastWriteTime) -ForegroundColor Green

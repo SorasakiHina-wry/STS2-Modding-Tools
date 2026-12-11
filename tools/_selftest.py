@@ -31,6 +31,7 @@ from _jsonio import CODES, EXIT_OK, SCHEMA, SEVERITIES  # noqa: E402
 WORKSPACE = Path(__file__).resolve().parent.parent
 TOOLS = Path(__file__).resolve().parent
 DOC = WORKSPACE / "docs" / "tool-json.md"
+TMP = WORKSPACE / ".tmp"
 
 BEGIN = "<!-- codes:begin -->"
 END = "<!-- codes:end -->"
@@ -128,14 +129,14 @@ def check_envelope(
     ck.check(envelope.get("schema") == SCHEMA, f"{label}.schema", repr(envelope.get("schema")))
     ck.check(envelope.get("character") == character, f"{label}.character 应为 {character}",
              repr(envelope.get("character")))
-    ck.check(envelope.get("tool") in ("cardspec", "design_check"), f"{label}.tool 非法",
-             repr(envelope.get("tool")))
+    ck.check(envelope.get("tool") in ("cardspec", "design_check", "build_pck"),
+             f"{label}.tool 非法", repr(envelope.get("tool")))
     ck.check(envelope.get("command") == command, f"{label}.command 应为 {command}",
              repr(envelope.get("command")))
 
     summary = envelope.get("summary")
     if ck.check(isinstance(summary, dict), f"{label}.summary 必须是对象", type(summary).__name__):
-        for key in ("issues", "errors", "warnings", "infos"):
+        for key in ("issues", "shown", "errors", "warnings", "infos"):
             ck.check(isinstance(summary.get(key), int), f"{label}.summary.{key} 必须是整数",
                      repr(summary.get(key)))
 
@@ -147,8 +148,12 @@ def check_envelope(
             for index, item in enumerate(issues):
                 check_issue(ck, label, index, item)
             if isinstance(summary, dict):
-                ck.check(summary.get("issues") == len(issues), f"{label}.summary.issues 与实际条数不符",
-                         f"{summary.get('issues')} != {len(issues)}")
+                ck.check(summary.get("shown") == len(issues),
+                         f"{label}.summary.shown 与实际条数不符",
+                         f"{summary.get('shown')} != {len(issues)}")
+                ck.check(summary.get("issues", 0) >= len(issues),
+                         f"{label}.summary.issues 不能小于展示条数",
+                         f"{summary.get('issues')} < {len(issues)}")
 
     if mode in ("issues", "summary"):
         ck.check("data" not in envelope, f"{label} {mode} 模式不应带 data 字段")
@@ -287,6 +292,50 @@ def main(argv: list[str]) -> int:
         check_envelope(ck, f"design_check --json=summary [{character}]", code, out, err,
                        character=character, mode="summary", command="check")
 
+        # 过滤器：只影响展示集，不能影响 ok / summary.issues
+        code, out, err = run_tool(cardspec, "-c", character, "--json=issues", "--only-errors")
+        envelope = check_envelope(ck, f"cardspec --only-errors [{character}]", code, out, err,
+                                  character=character, mode="issues", command="check")
+        if envelope is not None:
+            leaked = [i["code"] for i in envelope["issues"] if i["severity"] != "error"]
+            ck.check(not leaked, f"cardspec --only-errors [{character}] 混进了非 error", str(leaked[:5]))
+
+        code, out, err = run_tool(cardspec, "-c", character, "--json=issues",
+                                  "--code=RELIC_RARITY_THIN")
+        envelope = check_envelope(ck, f"cardspec --code [{character}]", code, out, err,
+                                  character=character, mode="issues", command="check")
+        if envelope is not None:
+            leaked = [i["code"] for i in envelope["issues"] if i["code"] != "RELIC_RARITY_THIN"]
+            ck.check(not leaked, f"cardspec --code [{character}] 混进了别的 code", str(leaked[:5]))
+
+        # --json-out：工具自己写 UTF-8 文件，内容与 stdout 一致
+        out_path = TMP / f"_selftest-{character}.json"
+        out_path.unlink(missing_ok=True)
+        code, out, err = run_tool(cardspec, "-c", character, "--json=issues",
+                                  "--json-out", str(out_path))
+        ck.check(code in (0, 1), f"cardspec --json-out [{character}] 退出码", str(code))
+        if ck.check(out_path.is_file(), f"cardspec --json-out [{character}] 没写文件", str(out_path)):
+            raw = out_path.read_bytes()
+            ck.check(not raw.startswith(b"\xff\xfe") and not raw.startswith(b"\xef\xbb\xbf"),
+                     f"cardspec --json-out [{character}] 应是 UTF-8 无 BOM", raw[:3].hex())
+            ck.check(json.loads(raw.decode("utf-8")) == json.loads(out),
+                     f"cardspec --json-out [{character}] 内容与 stdout 不一致")
+            out_path.unlink(missing_ok=True)
+
+        # build_pck --check：缺产物时必须报 PCK_OUT_OF_DATE 且退出 1
+        pck_out = TMP / f"_selftest-{character}.pck"
+        pck_sidecar = pck_out.with_name(pck_out.name + ".inputs.json")
+        pck_out.unlink(missing_ok=True)
+        pck_sidecar.unlink(missing_ok=True)
+        code, out, err = run_tool(str(TOOLS / "build_pck.py"), "-c", character,
+                                  "--check", "--out", str(pck_out), "--json=issues")
+        envelope = check_envelope(ck, f"build_pck --check [{character}]", code, out, err,
+                                  character=character, mode="issues", command="check")
+        if envelope is not None:
+            ck.check(not envelope["ok"], f"build_pck --check [{character}] 缺产物时应 ok=false")
+            ck.check(any(i["code"] == "PCK_OUT_OF_DATE" for i in envelope["issues"]),
+                     f"build_pck --check [{character}] 应报 PCK_OUT_OF_DATE")
+
         # 人读输出还在，且不是回归成报错
         code, out, err = run_tool(cardspec, "-c", character)
         ck.check(code in (0, 1), f"cardspec 人读 [{character}] 退出码", f"{code}；{err.strip()[:200]}")
@@ -306,6 +355,14 @@ def main(argv: list[str]) -> int:
     code, out, err = run_tool(cardspec, "-c", characters[0], "--json=BOGUS")
     ck.check(code == 2 and out.strip() == "",
              "非法 --json= 取值应为用法错误", f"exit={code} stdout={out[:80]!r}")
+
+    code, out, err = run_tool(cardspec, "-c", characters[0], "--json=issues", "--code=NOPE")
+    ck.check(code == 2 and out.strip() == "",
+             "未登记的 --code 应为用法错误", f"exit={code} stdout={out[:80]!r}")
+
+    code, out, err = run_tool(cardspec, "-c", characters[0], "--json-out", str(TMP / "x.json"))
+    ck.check(code == 2 and out.strip() == "",
+             "--json-out 不带 --json 应为用法错误", f"exit={code} stdout={out[:80]!r}")
 
     check_doc(ck)
 

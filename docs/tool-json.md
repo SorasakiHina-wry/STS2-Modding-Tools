@@ -12,6 +12,7 @@
 |---|---|---|
 | `cardspec.py` | `check`（默认）/ `pending` / `changed` | 设计表四表校验、待办清单、自上次提交的改动 |
 | `design_check.py` | `check` | 设计表 ↔ 代码一致性（文本形状、缺失条目） |
+| `build_pck.py` | `build`（默认）/ `check` | 按内容哈希重建 `<角色>.pck`；`--check` 只报告是否需要重建 |
 
 ---
 
@@ -26,6 +27,24 @@
 5. **路径一律工作区相对、正斜杠**（如 `saria/mods-src/saria/design/cards.md`），
    工作区外才给绝对路径。这样输出可 diff、可做 golden 测试。
 6. **输出里没有时间戳**，同样的输入给同样的输出（`--changed` 依赖 git HEAD，除外）。
+
+### ⚠️ Windows 下不要用 PowerShell 的 `>` 落盘 JSON
+
+本机是 **Windows PowerShell 5.1**，`>` / `Out-File` 的默认编码是 **UTF-16 LE**（带 `FF FE` BOM）。
+下游按 UTF-8 读会直接 `UnicodeDecodeError: byte 0xff`。三种正确做法（任选）：
+
+```powershell
+# 1) 让工具自己写 UTF-8 文件（推荐）
+python tools/cardspec.py -c saria --json=issues --json-out .tmp/issues.json
+
+# 2) 显式指定编码
+python tools/cardspec.py -c saria --json=issues | Out-File -Encoding utf8 .tmp/issues.json
+
+# 3) 交给下游进程直接读 stdout（不要经过 shell 重定向）
+python -c "import json,subprocess,sys; ..."
+```
+
+`--json-out` 会**同时**写文件与 stdout，写入失败时退出码为 `3`。
 
 ```powershell
 # 人读
@@ -58,9 +77,17 @@ python tools/cardspec.py -c saria --json=issues
 | `character` | str | 实际使用的角色目录名。**用来发现「我问的是 A、回来的是 B」**。 |
 | `command` | str | `check` / `pending` / `changed`。 |
 | `ok` | bool | `errors == 0`。`info` / `warn` 不算失败。 |
-| `summary` | obj | 计数。带 `issues` / `errors` / `warnings` / `infos`，其余键随工具。 |
+| `summary` | obj | 计数。带 `issues` / `shown` / `errors` / `warnings` / `infos`，其余键随工具。 |
 | `issues` | list | issue 对象数组。`--json=summary` 模式下**整个字段不存在**。 |
 | `data` | obj | 工具专属数据。`--json=issues` / `--json=summary` 模式下不存在。 |
+
+`summary` 里三个数字的关系：
+
+- `issues` = 完整问题总数（**不受 `--only-errors` / `--code` 影响**）
+- `shown` = `issues` 数组里实际放了几条（受过滤影响；不过滤时等于 `issues`）
+- `errors` / `warnings` / `infos` = 完整集合按级别分组的计数
+
+**`ok` 与退出码永远按完整集合算**，所以过滤参数不会把门禁骗过去。
 
 ## 3. issue 对象
 
@@ -108,9 +135,19 @@ python tools/cardspec.py -c saria --json=issues
 
 | 写法 | `data` | `issues` | 典型用途 |
 |---|---|---|---|
-| `--json`（= `--json=full`） | 有（`cardspec` 为四张表的全量解析，约 260 KB） | 有 | 需要整表数据做代码生成 |
+| `--json`（= `--json=full`） | 有（`cardspec` 为四张表的全量解析） | 有 | 需要整表数据做代码生成 |
 | `--json=issues` | 无 | 有 | **日常首选**：只要问题清单 |
 | `--json=summary` | 无 | 无（看 `summary.errors`） | 快速探一下规模/是否通过 |
+
+两个过滤器（只影响「展示集」，不影响 `ok` / `summary` 统计）：
+
+```powershell
+python tools/cardspec.py -c saria --json=issues --only-errors          # 只要 error
+python tools/cardspec.py -c saria --json=issues --code=POWER_UNUSED    # 只看某个 code
+```
+
+> 注意 `--only-errors` / `--code` 是**过滤**，不是**忽略**：`ok` 仍按完整集合算。
+> 想让某个 code 不影响门禁，得改检查本身（提 issue 给工具会话），而不是靠过滤绕开。
 
 `--json` 与 `--pending` / `--changed` 组合时：
 
@@ -181,6 +218,9 @@ python tools/cardspec.py -c saria --json=issues
 | `CODE_STRAY_BR` | error | C# 里出现了 <br>，必须写成 \n |
 | `CODE_UNDECLARED_VAR` | error | 描述里的 {Var} 不是本类声明过的变量 |
 | `CODE_ENERGY_ICON_MISSING` | error | 描述里的「N点能量」没有用能量图标占位 |
+| `ASSETS_NOT_FOUND` | error | 找不到 PCK 的输入目录（assets/） |
+| `PCK_OUT_OF_DATE` | error | PCK 不存在或输入已变化，需要重建 |
+| `PCK_BUILD_FAILED` | error | PCK 构建失败 |
 <!-- codes:end -->
 
 新增 code 的流程：
@@ -199,9 +239,16 @@ python tools/cardspec.py -c saria --json=issues
 | `--json` 缺 `-c` | 静默用 `saria` | 用法错误，退出 `2` |
 | `design_check --json` | 不存在 | 新增 |
 | `design_check --verbose` 的计数 | 「发现 N 处」= 打印行数（含差异明细行） | 「发现 N 处」= 问题条数 |
+| `summary` 字段 | 无 `shown` | 新增 `shown`（过滤后实际放了几条） |
+| `--json` 全量 `data` 里的条目 | 含 `_raw`（原文键值又抄了一遍） | 去掉 `_raw`（`--pending` / `--changed` 的条目**保留**） |
+| `POWER_UNUSED` 的判定 | 只看卡面/遗物**文字**里有没有出现状态名 | 改看**代码引用**（`Apply<T>` / `GetPower<T>` / `FromPower<T>` / `PowerVar<T>`）；还没写实现的 power 不报 |
 
-**不带 `--json` 时的输出与语义没有任何变化**（2026-12-11 逐字比对过 `saria` / `talulah`
+> `POWER_UNUSED` 这条改动的理由：原版卡面本来就可以不提状态原词（例：卡面写「阻止所有敌人下一次获得格挡」，
+> 不写「限位」）。旧判定在 saria 上 31 个状态误报 30 个；改完后 `--json=issues` 从 33 条降到 3 条。
+
+**不带 `--json` 时的输出格式与语义没有变化**（2026-12-11 逐字比对过 `saria` / `talulah`
 的 `cardspec`、`cardspec --pending`、`cardspec --changed`、`design_check`、`design_check --verbose`）。
+唯一的内容变化是 `POWER_UNUSED` 的判定（见上表）——它属于「检查本身改了」，不是输出格式改了。
 
 ## 8. 自查与维护
 
