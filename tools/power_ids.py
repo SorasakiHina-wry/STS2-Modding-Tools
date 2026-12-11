@@ -19,6 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cardspec as cs  # noqa: E402
+from _charpaths import character_from_argv, paths  # noqa: E402
 
 CLASS_RE = re.compile(r"(?m)^(?:public|internal)?\s*(?:sealed\s+|abstract\s+|static\s+|partial\s+)*class\s+(\w+)")
 TITLE_RE = re.compile(r'\("title",\s*"([^"]+)"\)')
@@ -79,7 +80,8 @@ def section_for(line_no: int, sections: list[tuple[int, str]]) -> str:
 
 def main(argv: list[str]) -> int:
     dry_run = "--dry-run" in argv
-    root = Path(__file__).resolve().parent.parent
+    p = paths(character_from_argv(argv))
+    root = p.project
     powers_md = root / "design" / "powers.md"
     powers = cs.parse_powers(powers_md)
     sections = sections_of(powers_md)
