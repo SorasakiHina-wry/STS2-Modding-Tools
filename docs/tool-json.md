@@ -13,6 +13,7 @@
 | `cardspec.py` | `check`（默认）/ `pending` / `changed` | 设计表四表校验、待办清单、自上次提交的改动 |
 | `design_check.py` | `check` | 设计表 ↔ 代码一致性（文本形状、缺失条目） |
 | `build_pck.py` | `build`（默认）/ `check` | 按内容哈希重建 `<角色>.pck`；`--check` 只报告是否需要重建 |
+| `assets_sync.py` | `check`（默认，仅检查模式） | `resources/` ↔ 派生 ↔ 游戏目录三层漂移；`--source-only` 只看前两层 |
 
 ---
 
@@ -120,7 +121,8 @@ python tools/cardspec.py -c saria --json=issues
 | `line` | 可选 | 设计表行号（块条目有），或代码文件行号（代码侧 issue 有）。 |
 | `field` | 可选 | 出问题的字段：`基础` / `升级` / `描述` / `词条` … |
 | `expected` / `actual` | 可选 | 差异双方。文本比对是字符串，计数比对是数字。 |
-| `path` | 可选 | 相关代码文件（工作区相对）。 |
+| `path` | 可选 | 相关代码/源文件（工作区相对）。 |
+| `target` | 可选 | 目标位置，相对某个基准目录（如游戏目录）的路径，正斜杠。 |
 | `sel` | 可选 | 稳定定位符 `sheet#kind:entry`，可以直接喂回查询或 `grep`。 |
 | `hint` | 可选 | 处置建议（一句话）。 |
 
@@ -221,6 +223,13 @@ python tools/cardspec.py -c saria --json=issues --code=POWER_UNUSED    # 只看�
 | `ASSETS_NOT_FOUND` | error | 找不到 PCK 的输入目录（assets/） |
 | `PCK_OUT_OF_DATE` | error | PCK 不存在或输入已变化，需要重建 |
 | `PCK_BUILD_FAILED` | error | PCK 构建失败 |
+| `ASSET_SOURCE_NEW` | error | resources/ 里有清单未记录的新文件 |
+| `ASSET_SOURCE_CHANGED` | error | resources/ 里的文件内容变了，清单未更新 |
+| `ASSET_SOURCE_REMOVED` | error | 清单里有、resources/ 里已删除的文件 |
+| `ASSET_DERIVED_STALE` | error | 派生图需要重建（输入变了但没跑 --apply） |
+| `ASSET_DEPLOY_MISSING` | error | 游戏目录缺少该素材 |
+| `ASSET_DEPLOY_STALE` | error | 游戏目录里的该素材过期 |
+| `ASSET_DEPLOY_EXTRA` | error | 游戏目录里有没有来源的孤立素材 |
 <!-- codes:end -->
 
 新增 code 的流程：

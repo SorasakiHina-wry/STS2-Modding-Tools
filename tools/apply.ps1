@@ -27,8 +27,21 @@ $ErrorActionPreference = 'Stop'
 $GameDir = if ($env:STS2_GAME_DIR) { $env:STS2_GAME_DIR } else { 'D:\SteamLibrary\steamapps\common\Slay the Spire 2' }
 $Dll = Join-Path $GameDir "mods\$Character\$Character.dll"
 
-Write-Host '==> 1/3 编译' -ForegroundColor Cyan
+Write-Host '==> 1/4 编译' -ForegroundColor Cyan
 & (Join-Path $PSScriptRoot 'build.ps1') -Character $Character
+
+# PCK 只装 spine 与本地化；它不跟着 dotnet build 走，必须单独重建，否则会出现「代码更新了、文本没变」
+$Manifest = Get-Content (Join-Path $ProjectDir 'mod_manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+$HasPck = (-not ($Manifest.PSObject.Properties.Name -contains 'has_pck')) -or [bool]$Manifest.has_pck
+if ($HasPck) {
+    Write-Host '==> 2/4 重建 PCK（按内容哈希判断）' -ForegroundColor Cyan
+    $py = if ($env:STS2_PYTHON) { $env:STS2_PYTHON } else { 'python' }
+    & $py (Join-Path $PSScriptRoot 'build_pck.py') -c $Character
+    if ($LASTEXITCODE -ne 0) { throw 'build_pck.py 失败' }
+}
+else {
+    Write-Host '==> 2/4 跳过 PCK（manifest 标记 has_pck=false）' -ForegroundColor Cyan
+}
 
 $running = Get-Process -Name SlayTheSpire2 -ErrorAction SilentlyContinue
 if ($running) {
@@ -36,13 +49,13 @@ if ($running) {
         Write-Warning "游戏正在运行，$Character.dll 被占用；部署会失败（-NoKill 生效）"
     }
     else {
-        Write-Host '==> 2/3 关闭游戏（覆盖 DLL 需要）' -ForegroundColor Cyan
+        Write-Host '==> 3/4 关闭游戏（覆盖 DLL 需要）' -ForegroundColor Cyan
         $running | Stop-Process -Force
         Start-Sleep -Seconds 4
     }
 }
 
-Write-Host '==> 3/3 部署' -ForegroundColor Cyan
+Write-Host '==> 4/4 部署' -ForegroundColor Cyan
 & (Join-Path $PSScriptRoot 'deploy.ps1') -Character $Character
 
 $item = Get-Item $Dll

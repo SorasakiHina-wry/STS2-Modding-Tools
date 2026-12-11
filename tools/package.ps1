@@ -27,6 +27,20 @@ $HasPck     = -not ($Manifest.PSObject.Properties.Name -contains 'has_pck') -or 
 
 $py = if ($env:STS2_PYTHON) { $env:STS2_PYTHON } else { 'python' }
 
+# 门禁 1：素材漂移（源 → 派生）。只卡「图没同步」，不卡「游戏目录没部署」——
+# 部署层由 deploy/apply 负责（--source-only 正是为此加的）。
+$resourcesPath = Join-Path $ModRoot 'resources'
+if (Test-Path $resourcesPath) {
+    Write-Host "[0/5] 素材门禁（源 → 派生）..."
+    & $py (Join-Path $PSScriptRoot 'assets_sync.py') -c $Character --source-only
+    if ($LASTEXITCODE -ne 0) {
+        throw "素材有漂移（见上）。先跑 python tools\assets_sync.py -c $Character --apply，再重新打包。"
+    }
+}
+else {
+    Write-Warning "没有 resources\（公开仓库里被排除）：跳过素材门禁，本次只打包代码与 PCK。"
+}
+
 Write-Host "[1/5] 编译 Release ..."
 Push-Location $ProjectDir
 try {

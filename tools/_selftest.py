@@ -101,6 +101,12 @@ def check_issue(ck: Checker, label: str, index: int, item) -> None:
                  f"{where}.path 必须是工作区相对路径", repr(path))
         ck.check("\\" not in path, f"{where}.path 必须用正斜杠", repr(path))
 
+    target = item.get("target")
+    if target is not None:
+        ck.check(isinstance(target, str) and not ABS_PATH_RE.match(target),
+                 f"{where}.target 必须是相对路径", repr(target))
+        ck.check("\\" not in target, f"{where}.target 必须用正斜杠", repr(target))
+
     line = item.get("line")
     if line is not None:
         ck.check(isinstance(line, int) and line > 0, f"{where}.line 必须是正整数", repr(line))
@@ -129,7 +135,7 @@ def check_envelope(
     ck.check(envelope.get("schema") == SCHEMA, f"{label}.schema", repr(envelope.get("schema")))
     ck.check(envelope.get("character") == character, f"{label}.character 应为 {character}",
              repr(envelope.get("character")))
-    ck.check(envelope.get("tool") in ("cardspec", "design_check", "build_pck"),
+    ck.check(envelope.get("tool") in ("cardspec", "design_check", "build_pck", "assets_sync"),
              f"{label}.tool 非法", repr(envelope.get("tool")))
     ck.check(envelope.get("command") == command, f"{label}.command 应为 {command}",
              repr(envelope.get("command")))
@@ -336,6 +342,21 @@ def main(argv: list[str]) -> int:
             ck.check(any(i["code"] == "PCK_OUT_OF_DATE" for i in envelope["issues"]),
                      f"build_pck --check [{character}] 应报 PCK_OUT_OF_DATE")
 
+        # assets_sync：--source-only 必须完全不看部署层（打包门禁依赖这一点）
+        assets_sync = str(TOOLS / "assets_sync.py")
+        code, out, err = run_tool(assets_sync, "-c", character, "--json=issues")
+        check_envelope(ck, f"assets_sync --json=issues [{character}]", code, out, err,
+                       character=character, mode="issues", command="check")
+
+        code, out, err = run_tool(assets_sync, "-c", character, "--source-only", "--json=issues")
+        envelope = check_envelope(ck, f"assets_sync --source-only [{character}]", code, out, err,
+                                  character=character, mode="issues", command="check")
+        if envelope is not None:
+            deploy_codes = [i["code"] for i in envelope["issues"]
+                            if i["code"].startswith("ASSET_DEPLOY_")]
+            ck.check(not deploy_codes,
+                     f"assets_sync --source-only [{character}] 不应报部署层问题", str(deploy_codes[:5]))
+
         # 人读输出还在，且不是回归成报错
         code, out, err = run_tool(cardspec, "-c", character)
         ck.check(code in (0, 1), f"cardspec 人读 [{character}] 退出码", f"{code}；{err.strip()[:200]}")
@@ -363,6 +384,11 @@ def main(argv: list[str]) -> int:
     code, out, err = run_tool(cardspec, "-c", characters[0], "--json-out", str(TMP / "x.json"))
     ck.check(code == 2 and out.strip() == "",
              "--json-out 不带 --json 应为用法错误", f"exit={code} stdout={out[:80]!r}")
+
+    code, out, err = run_tool(str(TOOLS / "assets_sync.py"), "-c", characters[0],
+                              "--json", "--deploy")
+    ck.check(code == 2 and out.strip() == "",
+             "assets_sync --json 与 --deploy 同用应为用法错误", f"exit={code} stdout={out[:80]!r}")
 
     check_doc(ck)
 

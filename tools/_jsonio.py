@@ -102,6 +102,14 @@ CODES: dict[str, tuple[str, str]] = {
     "ASSETS_NOT_FOUND": ("error", "找不到 PCK 的输入目录（assets/）"),
     "PCK_OUT_OF_DATE": ("error", "PCK 不存在或输入已变化，需要重建"),
     "PCK_BUILD_FAILED": ("error", "PCK 构建失败"),
+    # ---- 素材清单（resources/ ↔ 派生 ↔ 游戏目录）----
+    "ASSET_SOURCE_NEW": ("error", "resources/ 里有清单未记录的新文件"),
+    "ASSET_SOURCE_CHANGED": ("error", "resources/ 里的文件内容变了，清单未更新"),
+    "ASSET_SOURCE_REMOVED": ("error", "清单里有、resources/ 里已删除的文件"),
+    "ASSET_DERIVED_STALE": ("error", "派生图需要重建（输入变了但没跑 --apply）"),
+    "ASSET_DEPLOY_MISSING": ("error", "游戏目录缺少该素材"),
+    "ASSET_DEPLOY_STALE": ("error", "游戏目录里的该素材过期"),
+    "ASSET_DEPLOY_EXTRA": ("error", "游戏目录里有没有来源的孤立素材"),
 }
 
 _KIND_SINGULAR = {
@@ -165,6 +173,7 @@ def issue(
     expected=None,
     actual=None,
     path=None,
+    target: str | None = None,
     hint: str | None = None,
 ) -> dict:
     """构造一个 issue。``message`` 保持人读原文，其余字段给机器用。"""
@@ -189,6 +198,8 @@ def issue(
         out["field"] = field
     if path is not None:
         out["path"] = rel(path)
+    if target:
+        out["target"] = target
     if expected is not None:
         out["expected"] = expected
     if actual is not None:

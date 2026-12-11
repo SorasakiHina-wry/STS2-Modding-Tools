@@ -236,3 +236,7 @@ esources/png/powers/ProbeArmPower.png，
 - **PCK 不再入库**：`build/` 视为构建产物（`*.pck` 与其 `.inputs.json` 不入库，
   各角色仓库自己在 `.gitignore` 里排除）。`python tools/build_pck.py -c <角色>`
   按内容哈希决定要不要重建。
+- **打包自带门禁**：`tools/package.ps1` 会先跑 `assets_sync.py --source-only`
+  （源 → 派生），有漂移就中止；`tools/apply.ps1` / `deploy.ps1` 会补重建 PCK 并
+  用 `assets_sync.py --deploy` 同步 `images/` `spine/` `audio/`。
+  所以「图没同步」「PCK 旧」这两类问题在本地就能拦住。

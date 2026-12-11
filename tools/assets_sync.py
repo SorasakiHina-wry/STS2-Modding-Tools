@@ -37,6 +37,16 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _charpaths import add_character_arg, paths  # noqa: E402
+from _jsonio import (  # noqa: E402
+    JSON_MODES,
+    build_envelope,
+    emit,
+    enable_utf8_stdout,
+    issue,
+    parse_json_out,
+    resolve_character,
+    usage_error,
+)
 
 WORKSPACE = Path(__file__).resolve().parent.parent
 DEFAULT_GAME_DIR = Path(os.environ.get(
@@ -45,6 +55,17 @@ DEFAULT_GAME_DIR = Path(os.environ.get(
 MANIFEST_VERSION = 1
 # 这些目录不是运行时素材：设计稿、参考图、清单自身
 IGNORED_DIRS = {"psd", "reference"}
+
+# 每个 issue code 的处置建议（不是重复解释，而是「跑哪条命令」）
+HINTS = {
+    "ASSET_SOURCE_NEW": "跑 assets_sync.py -c <角色> --apply 重写清单",
+    "ASSET_SOURCE_CHANGED": "跑 assets_sync.py -c <角色> --apply 重写清单",
+    "ASSET_SOURCE_REMOVED": "跑 assets_sync.py -c <角色> --apply 重写清单",
+    "ASSET_DERIVED_STALE": "跑 assets_sync.py -c <角色> --apply 重建派生图",
+    "ASSET_DEPLOY_MISSING": "跑 assets_sync.py -c <角色> --deploy",
+    "ASSET_DEPLOY_STALE": "跑 assets_sync.py -c <角色> --deploy",
+    "ASSET_DEPLOY_EXTRA": "确认后跑 assets_sync.py -c <角色> --prune 清理",
+}
 
 # 输入目录/文件 → 输出目录 → 派生脚本（输入有任何变化就重跑）
 DERIVERS = [
@@ -230,57 +251,102 @@ def find_extras(game_dir: Path, char: str, mapping: dict[Path, Path]) -> list[Pa
     return sorted(extras)
 
 
-def check(p, game_dir: Path | None) -> int:
+def collect_check(p, game_dir: Path | None, source_only: bool = False) -> tuple[list[dict], int]:
+    """收集漂移，返回 (分组, resources 文件数)。
+
+    每个分组 = {code, header（人读标题）, items:[{text（人读行尾）, message, path}]}。
+    人读输出与 JSON 都从这一份渲染，两边不会漂。
+    """
     old = load_manifest(p).get("files", {})
     cur = resource_files(p)
-    problems: list[str] = []
+    groups: list[dict] = []
+
+    def add_group(code: str, header: str, items: list[dict]) -> None:
+        if items:
+            groups.append({"code": code, "header": header, "items": items})
 
     new = sorted(set(cur) - set(old))
     gone = sorted(set(old) - set(cur))
     changed = sorted(k for k in set(cur) & set(old) if cur[k] != old[k])
 
-    if new:
-        problems.append(f"新增 {len(new)} 个文件：")
-        problems += [f"  + {k}" for k in new]
-    if changed:
-        problems.append(f"修改 {len(changed)} 个文件：")
-        problems += [f"  ~ {k}" for k in changed]
-    if gone:
-        problems.append(f"删除 {len(gone)} 个文件：")
-        problems += [f"  - {k}" for k in gone]
+    def file_item(rel: str, marker: str, message_prefix: str) -> dict:
+        return {"text": f"{marker} {rel}", "message": f"{message_prefix}：{rel}", "path": p.resources / rel}
+
+    add_group("ASSET_SOURCE_NEW", f"新增 {len(new)} 个文件：",
+              [file_item(k, "+", "源目录新增文件") for k in new])
+    add_group("ASSET_SOURCE_CHANGED", f"修改 {len(changed)} 个文件：",
+              [file_item(k, "~", "源文件已变更") for k in changed])
+    add_group("ASSET_SOURCE_REMOVED", f"删除 {len(gone)} 个文件：",
+              [file_item(k, "-", "源文件已删除") for k in gone])
 
     dirty = dirty_rules(p, old, cur)
-    if dirty:
-        problems.append("派生图需要重建：")
-        for rule in dirty:
-            problems.append(f"  {rule['name']}: 输入有 {rule['changed']} 处差异（run --apply）")
+    add_group("ASSET_DERIVED_STALE", "派生图需要重建：", [
+        {"text": f"{rule['name']}: 输入有 {rule['changed']} 处差异（run --apply）",
+         "message": f"派生图需要重建：{rule['name']}（输入有 {rule['changed']} 处差异）"}
+        for rule in dirty
+    ])
 
-    if game_dir is not None and game_dir.exists():
-        stale, missing, extra = [], [], []
+    if not source_only and game_dir is not None and game_dir.exists():
         mapping = deploy_map(p, game_dir)
+        missing, stale = [], []
         for dst, src in mapping.items():
             if not dst.exists():
                 missing.append((src, dst))
             elif sha256(dst) != sha256(src):
                 stale.append((src, dst))
         extra = find_extras(game_dir, p.character, mapping)
-        if missing:
-            problems.append(f"游戏目录缺少 {len(missing)} 个文件：")
-            problems += [f"  ? {d.relative_to(game_dir)}" for _, d in missing]
-        if stale:
-            problems.append(f"游戏目录有 {len(stale)} 个文件过期：")
-            problems += [f"  ! {d.relative_to(game_dir)}" for _, d in stale]
-        if extra:
-            problems.append(f"游戏目录有 {len(extra)} 个无来源文件：")
-            problems += [f"  x {d.relative_to(game_dir)}" for d in sorted(extra)]
 
-    if problems:
-        print(f"发现 {len(problems)} 条：")
-        for line in problems:
-            print(line)
-        return 1
-    print(f"资产清单与 resources/、游戏目录一致（{len(cur)} 个文件）。")
-    return 0
+        def target_item(pair, marker: str, message_prefix: str) -> dict:
+            src, dst = pair
+            rel_path = dst.relative_to(game_dir)
+            # text 保持 Windows 原生分隔符（人读输出与改造前逐字一致）；
+            # path 指向工作区里的源文件，target 是游戏目录内的相对路径
+            return {"text": f"{marker} {rel_path}", "message": f"{message_prefix}：{rel_path.as_posix()}",
+                    "path": src, "target": rel_path.as_posix()}
+
+        add_group("ASSET_DEPLOY_MISSING", f"游戏目录缺少 {len(missing)} 个文件：",
+                  [target_item(pair, "?", "游戏目录缺少文件") for pair in missing])
+        add_group("ASSET_DEPLOY_STALE", f"游戏目录有 {len(stale)} 个文件过期：",
+                  [target_item(pair, "!", "游戏目录文件过期") for pair in stale])
+        add_group("ASSET_DEPLOY_EXTRA", f"游戏目录有 {len(extra)} 个无来源文件：",
+                  [{"text": f"x {d.relative_to(game_dir)}",
+                    "message": f"游戏目录有无来源文件：{d.relative_to(game_dir).as_posix()}",
+                    "target": d.relative_to(game_dir).as_posix()} for d in sorted(extra)])
+
+    return groups, len(cur)
+
+
+def issues_from(groups: list[dict]) -> list[dict]:
+    issues: list[dict] = []
+    for group in groups:
+        for item in group["items"]:
+            issues.append(issue(
+                group["code"], item["message"],
+                path=item.get("path"),
+                target=item.get("target"),
+                hint=HINTS.get(group["code"]),
+            ))
+    return issues
+
+
+def render_check(groups: list[dict], total_files: int, source_only: bool) -> list[str]:
+    """人读输出（与改造前逐字一致：先标题行，再逐项）。"""
+    if not groups:
+        if source_only:
+            return [f"资产清单与 resources/ 一致（{total_files} 个文件）。"]
+        return [f"资产清单与 resources/、游戏目录一致（{total_files} 个文件）。"]
+    lines = [f"发现 {sum(1 + len(g['items']) for g in groups)} 条："]
+    for group in groups:
+        lines.append(group["header"])
+        lines.extend(f"  {item['text']}" for item in group["items"])
+    return lines
+
+
+def check(p, game_dir: Path | None, source_only: bool = False) -> int:
+    groups, total = collect_check(p, game_dir, source_only)
+    for line in render_check(groups, total, source_only):
+        print(line)
+    return 1 if groups else 0
 
 
 def apply(p) -> int:
@@ -373,10 +439,34 @@ def main() -> int:
     parser.add_argument("--prune", action="store_true", help="删除游戏目录里没有来源的孤立文件")
     parser.add_argument("--report", action="store_true", help="只汇总，不检查")
     parser.add_argument("--game-dir", type=Path, default=DEFAULT_GAME_DIR)
+    parser.add_argument("--source-only", action="store_true",
+                        help="检查只到「源→派生」为止，不检查游戏目录（打包门禁用）")
+    parser.add_argument("--json", nargs="?", const="full", default=None,
+                        help="输出 JSON 信封（只支持检查模式）：--json / --json=issues / --json=summary")
+    parser.add_argument("--json-out", metavar="PATH", default=None,
+                        help="同时把信封以 UTF-8 写入该文件")
     args = parser.parse_args()
+
+    json_out = parse_json_out()
+    json_mode = args.json
+    if json_mode is not None:
+        if json_mode not in JSON_MODES:
+            usage_error(f"--json 的值只能是 {'/'.join(JSON_MODES)}，收到「{json_mode}」")
+        if args.apply or args.deploy or args.prune or args.report:
+            usage_error("--json 只用于检查模式；--apply / --deploy / --prune / --report 请用人读输出")
+        enable_utf8_stdout()
+        args.character = resolve_character(sys.argv)
+    elif json_out is not None:
+        usage_error("--json-out 只能和 --json 一起用")
 
     p = paths(args.character)
     if not p.resources.exists():
+        if json_mode is not None:
+            return emit(build_envelope(
+                tool="assets_sync", character=args.character, command="check",
+                issues=[issue("ASSETS_NOT_FOUND", f"没有 resources 目录：{p.resources}",
+                              path=p.resources)],
+                counts={"files": 0}), json_out)
         print(f"没有 resources 目录：{p.resources}")
         return 1
 
@@ -394,7 +484,22 @@ def main() -> int:
         rc = prune(p, args.game_dir)
         if rc != 0:
             return rc
-    return check(p, args.game_dir if args.game_dir.exists() else None)
+
+    game_dir = None if args.source_only else (args.game_dir if args.game_dir.exists() else None)
+    groups, total = collect_check(p, game_dir, args.source_only)
+    issues = issues_from(groups)
+
+    if json_mode is not None:
+        return emit(build_envelope(
+            tool="assets_sync", character=args.character, command="check",
+            issues=issues,
+            counts={"files": total, "source_only": args.source_only},
+            include_issues=json_mode != "summary",
+        ), json_out)
+
+    for line in render_check(groups, total, args.source_only):
+        print(line)
+    return 1 if groups else 0
 
 
 if __name__ == "__main__":
