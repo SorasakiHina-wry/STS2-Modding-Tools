@@ -7,8 +7,8 @@
 
 | 目录 | 内容 |
 |---|---|
-| `docs/` | 通用文档：协作约定（`agent-workflow.md`）、卡牌/遗物设计表格式（`card-spec-format.md`、`relic-spec-format.md`）、踩坑记录（`pitfalls.md`）、mod 工具链审计（`modding-toolchain-audit.md`）、Spine 3.8→4.2 转换（`spine-conversion.md`） |
-| `tools/` | 共享工具：编译部署（`build/apply/deploy.ps1`）、打包（`package.ps1`）、设计表校验（`cardspec.py`、`card_ids.py`、`power_ids.py`）、素材派生（`prepare_icons.py`、`prepare_vfx.py`、`prepare_relic_outlines.py`）、工坊同步（`sync_workshop.py`）等 |
+| `docs/` | 通用文档：协作约定（`agent-workflow.md`）、卡牌/遗物设计表格式（`card-spec-format.md`、`relic-spec-format.md`）、踩坑记录（`pitfalls.md`）、工具 JSON 输出约定（`tool-json.md`）、mod 工具链审计（`modding-toolchain-audit.md`）、Spine 3.8→4.2 转换（`spine-conversion.md`） |
+| `tools/` | 共享工具：编译部署（`build/apply/deploy.ps1`）、打包（`package.ps1`）、设计表校验（`cardspec.py`、`card_ids.py`、`power_ids.py`）、`--json` 契约自查（`_selftest.py`、`_jsonio.py`）、素材派生（`prepare_icons.py`、`prepare_vfx.py`、`prepare_relic_outlines.py`）、工坊同步（`sync_workshop.py`）等 |
 
 工具通过**角色参数**选择目标，脚本本身不含任何角色名：
 

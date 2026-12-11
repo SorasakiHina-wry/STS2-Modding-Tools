@@ -10,19 +10,35 @@ The sheets are written for a human, so parsing is deliberately forgiving: Chines
 colons, half or full width pipes, missing optional fields, free-form notes.
 
 Usage:
-    python tools/cardspec.py                # check all three sheets
-    python tools/cardspec.py --json         # dump everything as JSON (for codegen)
-    python tools/cardspec.py cards.md       # check a specific cards sheet (siblings still read)
+    python tools/cardspec.py -c saria                    # 校验四张表（人读输出）
+    python tools/cardspec.py -c saria --json             # 同上，输出 JSON 信封（见 docs/tool-json.md）
+    python tools/cardspec.py -c saria --json=issues      # 只要问题清单
+    python tools/cardspec.py -c saria --json=summary     # 只要计数
+    python tools/cardspec.py -c saria --pending          # 待办条目的完整规格
+    python tools/cardspec.py -c saria --changed          # 自上次提交以来的改动
+    python tools/cardspec.py cards.md                    # 只校验指定的 cards 表（兄弟表照读）
+
+`--json` 模式下 stdout 只有一个 JSON 对象，退出码语义不变（0 干净 / 1 有问题 / 2 用法错）。
 """
 from __future__ import annotations
 
-import json
 import re
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _charpaths import project_from_argv  # noqa: E402
+from _jsonio import (  # noqa: E402
+    EXIT_ISSUES,
+    EXIT_OK,
+    SHEET_OF,
+    build_envelope,
+    emit,
+    enable_utf8_stdout,
+    issue,
+    parse_json_mode,
+    resolve_character,
+)
 
 PROJECT = project_from_argv()
 
@@ -149,6 +165,7 @@ def _extract_status(notes: str) -> tuple[str, str]:
 
 
 KIND_SINGULAR = {"cards": "card", "powers": "power", "relics": "relic", "mechanics": "mechanic"}
+SHEET_OF_CARD = SHEET_OF["card"]
 
 
 def _chunk_kind(chunk: str) -> str:
@@ -276,9 +293,9 @@ def scan_code_keywords(src_dir: Path) -> dict[tuple[str, str], set[str]]:
     return {key: info["keywords"] for key, info in scan_code_index(src_dir).items()}
 
 
-def check_keywords(items: list[tuple[str, dict]], code_keywords: dict[tuple[str, str], set[str]]) -> list[str]:
+def check_keywords(items: list[tuple[str, dict]], code_keywords: dict[tuple[str, str], set[str]]) -> list[dict]:
     """The sheet's 词条 field and the class's CanonicalKeywords must agree."""
-    problems: list[str] = []
+    problems: list[dict] = []
     for kind, card in items:
         if kind != "cards":
             continue
@@ -296,14 +313,23 @@ def check_keywords(items: list[tuple[str, dict]], code_keywords: dict[tuple[str,
         if sheet == code:
             continue
         where = f"  cards 第 {card['line']} 行 [{name}]"
+        where_fields = {"sheet": SHEET_OF["card"], "kind": kind,
+                        "entry": name, "line": card["line"]}
         if sheet and not code:
-            problems.append(f"{where}: 设计表写词条 {sorted(sheet)}，但代码里没有 CanonicalKeywords")
+            problems.append(issue(
+                "CARD_KEYWORD_MISSING_IN_CODE",
+                f"{where}: 设计表写词条 {sorted(sheet)}，但代码里没有 CanonicalKeywords",
+                expected=sorted(sheet), actual=[], **where_fields))
         elif code and not sheet:
-            problems.append(f"{where}: 代码里有词条 {sorted(code)}，设计表没写")
+            problems.append(issue(
+                "CARD_KEYWORD_MISSING_IN_SHEET",
+                f"{where}: 代码里有词条 {sorted(code)}，设计表没写",
+                expected=[], actual=sorted(code), **where_fields))
         else:
-            problems.append(
-                f"{where}: 词条不一致——设计表 {sorted(sheet)} vs 代码 {sorted(code)}"
-            )
+            problems.append(issue(
+                "CARD_KEYWORD_MISMATCH",
+                f"{where}: 词条不一致——设计表 {sorted(sheet)} vs 代码 {sorted(code)}",
+                expected=sorted(sheet), actual=sorted(code), **where_fields))
     return problems
 
 
@@ -313,8 +339,8 @@ LINE_BREAK_TOKEN = "<br>"
 WRONG_UNITS = (("点钙铠", "层钙铠"),)
 
 
-def check_units(items: list[tuple[str, dict]]) -> list[str]:
-    problems: list[str] = []
+def check_units(items: list[tuple[str, dict]]) -> list[dict]:
+    problems: list[dict] = []
     for kind, item in items:
         name = item["name"].strip()
         if not name or item.get("status") == "待删除":
@@ -324,23 +350,29 @@ def check_units(items: list[tuple[str, dict]]) -> list[str]:
             value = str(item.get(field) or "")
             for wrong, right in WRONG_UNITS:
                 if wrong in value:
-                    problems.append(
-                        f"  {kind} 第 {item['line']} 行 [{name}]: 「{field}」里的「{wrong}」应写成「{right}」"
-                    )
+                    problems.append(issue(
+                        "TEXT_WRONG_UNIT",
+                        f"  {kind} 第 {item['line']} 行 [{name}]: 「{field}」里的「{wrong}」应写成「{right}」",
+                        sheet=SHEET_OF[KIND_SINGULAR[kind]], kind=kind, entry=name,
+                        line=item["line"], field=field, expected=right, actual=wrong,
+                        hint=f"跑 normalize_text.py -c <角色> 可自动改"))
     return problems
 
 
-def check_line_breaks(items: list[tuple[str, dict]], code_breaks: dict[tuple[str, str], tuple[str, int]]) -> list[str]:
+def check_line_breaks(items: list[tuple[str, dict]], code_breaks: dict[tuple[str, str], tuple[str, int]]) -> list[dict]:
     """The sheet writes <br>; the .cs must contain the same number of \\n escapes.
 
     A card shares one description literal between its base and upgraded versions, so only 基础 is
     compared against the code - but 基础 and 升级 must agree with each other on the break count.
     """
-    problems: list[str] = []
+    problems: list[dict] = []
     for kind, item in items:
         name = item["name"].strip()
         if not name or item.get("status") == "待删除":
             continue
+
+        sheet_name = SHEET_OF[KIND_SINGULAR[kind]]
+        where_fields = {"sheet": sheet_name, "kind": kind, "entry": name, "line": item["line"]}
 
         if kind == "cards":
             base_text = str(item.get("base_raw") or "")
@@ -349,7 +381,10 @@ def check_line_breaks(items: list[tuple[str, dict]], code_breaks: dict[tuple[str
             u = upg_text.lower().count(LINE_BREAK_TOKEN)
             where = f"  {kind} 第 {item['line']} 行 [{name}]"
             if b != u:
-                problems.append(f"{where}: 基础有 {b} 个 {LINE_BREAK_TOKEN}，升级有 {u} 个（应一致）")
+                problems.append(issue(
+                    "TEXT_LINEBREAK_BASE_UPGRADE_MISMATCH",
+                    f"{where}: 基础有 {b} 个 {LINE_BREAK_TOKEN}，升级有 {u} 个（应一致）",
+                    field="基础/升级", expected=b, actual=u, **where_fields))
             wanted = b
             text = base_text
         else:
@@ -362,19 +397,23 @@ def check_line_breaks(items: list[tuple[str, dict]], code_breaks: dict[tuple[str
         where = f"  {kind} 第 {item['line']} 行 [{name}]"
         key = (KIND_SINGULAR.get(kind, kind), name)
         if key not in code_breaks:
-            problems.append(f"{where}: 写了 {LINE_BREAK_TOKEN}，但 src 里找不到同名本地化")
+            problems.append(issue(
+                "TEXT_LOC_NOT_FOUND",
+                f"{where}: 写了 {LINE_BREAK_TOKEN}，但 src 里找不到同名本地化",
+                expected=wanted, **where_fields))
             continue
         path, actual = code_breaks[key]
         if actual != wanted:
-            problems.append(
-                f"{where}: 设计表有 {wanted} 个 {LINE_BREAK_TOKEN}，{path} 里只有 {actual} 个 \\n"
-            )
+            problems.append(issue(
+                "TEXT_LINEBREAK_CODE_MISMATCH",
+                f"{where}: 设计表有 {wanted} 个 {LINE_BREAK_TOKEN}，{path} 里只有 {actual} 个 \\n",
+                path=path, expected=wanted, actual=actual, **where_fields))
     return problems
 
 
-def check_stray_tokens(src_dir: Path) -> list[str]:
+def check_stray_tokens(src_dir: Path) -> list[dict]:
     """<br> must never reach C# - it has to be a real \\n escape there."""
-    problems: list[str] = []
+    problems: list[dict] = []
     if not src_dir.exists():
         return problems
     for path in src_dir.rglob("*.cs"):
@@ -382,8 +421,12 @@ def check_stray_tokens(src_dir: Path) -> list[str]:
             text = path.read_text(encoding="utf-8-sig")
         except Exception:
             continue
-        if LINE_BREAK_TOKEN in text.lower():
-            problems.append(f"  {path.name}: 出现了 {LINE_BREAK_TOKEN}，C# 里必须写成 \\n")
+        index = text.lower().find(LINE_BREAK_TOKEN)
+        if index >= 0:
+            problems.append(issue(
+                "CODE_STRAY_BR",
+                f"  {path.name}: 出现了 {LINE_BREAK_TOKEN}，C# 里必须写成 \\n",
+                path=path, line=text.count("\n", 0, index) + 1))
     return problems
 
 
@@ -571,32 +614,45 @@ def parse_relics(path: Path) -> list[dict]:
 # --------------------------------------------------------------------------- validation
 
 
-def validate_cards(cards: list[dict]) -> tuple[list[str], list[str]]:
-    problems: list[str] = []
-    infos: list[str] = []
+def validate_cards(cards: list[dict]) -> tuple[list[dict], list[dict]]:
+    problems: list[dict] = []
+    infos: list[dict] = []
     seen: dict[str, int] = {}
 
     for c in cards:
         if c["disabled"] or not c["name"].strip() or c.get("status") == "待删除":
             continue
         where = f"  cards.md 第 {c['line']} 行 [{c['name']}]"
+        common = {"sheet": SHEET_OF_CARD, "kind": "cards", "entry": c["name"], "line": c["line"]}
         for field in REQUIRED_CARD:
             if not c["_raw"].get(field):
-                problems.append(f"{where}: 缺少必填字段「{field}」")
+                problems.append(issue(
+                    "CARD_MISSING_FIELD", f"{where}: 缺少必填字段「{field}」",
+                    field=field, **common))
         if c["rarity_raw"] and not c["rarity"]:
-            problems.append(f"{where}: 稀有度「{c['rarity_raw']}」无法识别（用 基础/普通/罕见/稀有）")
+            problems.append(issue(
+                "CARD_RARITY_UNKNOWN",
+                f"{where}: 稀有度「{c['rarity_raw']}」无法识别（用 基础/普通/罕见/稀有）",
+                field="稀有度", actual=c["rarity_raw"], **common))
         if c["cost_base"] is None and not re.search(r"费用\s*X", c["base_raw"] or "", re.I):
-            problems.append(f"{where}: 「基础」里没找到「费用 N」或「费用 X」")
+            problems.append(issue(
+                "CARD_COST_MISSING", f"{where}: 「基础」里没找到「费用 N」或「费用 X」",
+                field="基础", **common))
         if c["unknown_keywords"]:
-            problems.append(
+            problems.append(issue(
+                "CARD_KEYWORD_UNKNOWN",
                 f"{where}: 无法识别的词条 {c['unknown_keywords']}"
-                f"（可用：{'、'.join(sorted(set(CARD_KEYWORDS)))}）"
-            )
+                f"（可用：{'、'.join(sorted(set(CARD_KEYWORDS)))}）",
+                field="词条", actual=c["unknown_keywords"], **common))
         seen[c["name"]] = seen.get(c["name"], 0) + 1
         if seen[c["name"]] > 1:
-            problems.append(f"{where}: 卡名重复")
+            problems.append(issue(
+                "CARD_NAME_DUPLICATE", f"{where}: 卡名重复",
+                actual=seen[c["name"]], **common))
         if c["base_raw"] and c["base_raw"] == c["upgrade_raw"]:
-            problems.append(f"{where}: 升级前后完全一样（是不是忘了写升级效果？）")
+            problems.append(issue(
+                "CARD_UPGRADE_SAME", f"{where}: 升级前后完全一样（是不是忘了写升级效果？）",
+                **common))
 
     counts: dict[str, int] = {}
     types: dict[str, int] = {}
@@ -612,14 +668,16 @@ def validate_cards(cards: list[dict]) -> tuple[list[str], list[str]]:
     # every non-basic tier is exhausted at once.
     non_basic_total = sum(counts.get(r, 0) for r in ("Common", "Uncommon", "Rare"))
     if non_basic_total < 12:
-        problems.append(
-            f"  卡池: 非基础卡共 {non_basic_total} 张，太少（奖励抽干且上位稀有度也空时会抛异常）"
-        )
+        problems.append(issue(
+            "POOL_TOO_FEW_NON_BASIC",
+            f"  卡池: 非基础卡共 {non_basic_total} 张，太少（奖励抽干且上位稀有度也空时会抛异常）",
+            sheet=SHEET_OF_CARD, actual=non_basic_total, expected=12))
     for rarity in ("Common", "Uncommon", "Rare"):
         if counts.get(rarity, 0) < 6:
-            infos.append(
-                f"卡池: {rarity} 只有 {counts.get(rarity, 0)} 张，建议 ≥6（抽干后奖励会向上串档）"
-            )
+            infos.append(issue(
+                "POOL_RARITY_THIN",
+                f"卡池: {rarity} 只有 {counts.get(rarity, 0)} 张，建议 ≥6（抽干后奖励会向上串档）",
+                sheet=SHEET_OF_CARD, field=rarity, actual=counts.get(rarity, 0), expected=6))
     non_basic: dict[str, int] = {}
     for c in cards:
         if c["disabled"] or not c["name"].strip() or c["rarity"] in ("Basic", None):
@@ -627,37 +685,48 @@ def validate_cards(cards: list[dict]) -> tuple[list[str], list[str]]:
         non_basic[c["type"]] = non_basic.get(c["type"], 0) + 1
     for t, need in (("Attack", 2), ("Skill", 2), ("Power", 1)):
         if non_basic.get(t, 0) < need:
-            problems.append(
-                f"  卡池: 非基础 {t} 只有 {non_basic.get(t, 0)} 张，至少需要 {need} 张（商店五槽会卡死）"
-            )
+            problems.append(issue(
+                "POOL_TOO_FEW_TYPE",
+                f"  卡池: 非基础 {t} 只有 {non_basic.get(t, 0)} 张，至少需要 {need} 张（商店五槽会卡死）",
+                sheet=SHEET_OF_CARD, field=t, actual=non_basic.get(t, 0), expected=need))
     return problems, infos
 
 
-def validate_powers(powers: list[dict]) -> list[str]:
-    problems: list[str] = []
+def validate_powers(powers: list[dict]) -> list[dict]:
+    problems: list[dict] = []
     seen: set[str] = set()
     for p in powers:
         if not p["name"].strip() or p.get("status") == "待删除":
             continue
         where = f"  powers.md 第 {p['line']} 行 [{p['name']}]"
+        common = {"sheet": SHEET_OF["power"], "kind": "powers", "entry": p["name"], "line": p["line"]}
         if p["name"] in seen:
-            problems.append(f"{where}: 状态名重复")
+            problems.append(issue("POWER_NAME_DUPLICATE", f"{where}: 状态名重复", **common))
         seen.add(p["name"])
         for field in ("类型", "叠层", "效果", "描述"):
             if not p["_raw"].get(field):
-                problems.append(f"{where}: 缺少必填字段「{field}」")
+                problems.append(issue(
+                    "POWER_MISSING_FIELD", f"{where}: 缺少必填字段「{field}」",
+                    field=field, **common))
         if p["kind"] and p["kind"] not in ("buff", "debuff"):
-            problems.append(f"{where}: 类型「{p['kind']}」只能是 buff 或 debuff")
+            problems.append(issue(
+                "POWER_KIND_INVALID", f"{where}: 类型「{p['kind']}」只能是 buff 或 debuff",
+                field="类型", actual=p["kind"], **common))
         if p["stack"] and p["stack"] not in ("计数", "单次"):
-            problems.append(f"{where}: 叠层「{p['stack']}」只能是 计数 或 单次")
+            problems.append(issue(
+                "POWER_STACK_INVALID", f"{where}: 叠层「{p['stack']}」只能是 计数 或 单次",
+                field="叠层", actual=p["stack"], **common))
         if p["name"] in VANILLA_STATUS:
-            problems.append(f"{where}: 「{p['name']}」是原版就有的状态，不需要自定义（会冲突）")
+            problems.append(issue(
+                "POWER_VANILLA_CONFLICT",
+                f"{where}: 「{p['name']}」是原版就有的状态，不需要自定义（会冲突）",
+                **common))
     return problems
 
 
-def validate_relics(relics: list[dict]) -> tuple[list[str], list[str]]:
-    problems: list[str] = []
-    infos: list[str] = []
+def validate_relics(relics: list[dict]) -> tuple[list[dict], list[dict]]:
+    problems: list[dict] = []
+    infos: list[dict] = []
     seen: set[str] = set()
     starters = 0
     counts: dict[str, int] = {}
@@ -666,65 +735,86 @@ def validate_relics(relics: list[dict]) -> tuple[list[str], list[str]]:
         if r["disabled"] or not r["name"].strip() or r.get("status") == "待删除":
             continue
         where = f"  relics.md 第 {r['line']} 行 [{r['name']}]"
+        common = {"sheet": SHEET_OF["relic"], "kind": "relics", "entry": r["name"], "line": r["line"]}
         if r["name"] in seen:
-            problems.append(f"{where}: 遗物名重复")
+            problems.append(issue("RELIC_NAME_DUPLICATE", f"{where}: 遗物名重复", **common))
         seen.add(r["name"])
         for field in ("稀有度", "效果"):
             if not r["_raw"].get(field):
-                problems.append(f"{where}: 缺少必填字段「{field}」")
+                problems.append(issue(
+                    "RELIC_MISSING_FIELD", f"{where}: 缺少必填字段「{field}」",
+                    field=field, **common))
         if not r["description"].strip():
-            infos.append(f"{where}: 没写「描述」——玩家看到的文本会退化成「效果」原文")
+            infos.append(issue(
+                "RELIC_NO_DESCRIPTION",
+                f"{where}: 没写「描述」——玩家看到的文本会退化成「效果」原文",
+                field="描述", **common))
         if r["rarity_raw"] and not r["rarity"]:
-            problems.append(
-                f"{where}: 稀有度「{r['rarity_raw']}」无法识别（初始/普通/罕见/稀有/商店/事件/远古）"
-            )
+            problems.append(issue(
+                "RELIC_RARITY_UNKNOWN",
+                f"{where}: 稀有度「{r['rarity_raw']}」无法识别（初始/普通/罕见/稀有/商店/事件/远古）",
+                field="稀有度", actual=r["rarity_raw"], **common))
         if r["rarity"] == "Starter":
             starters += 1
         if r["rarity"]:
             counts[r["rarity"]] = counts.get(r["rarity"], 0) + 1
 
     if starters == 0:
-        infos.append("relics.md: 没有「初始」遗物，角色会没有起手遗物")
+        infos.append(issue(
+            "RELIC_NO_STARTER", "relics.md: 没有「初始」遗物，角色会没有起手遗物",
+            sheet=SHEET_OF["relic"]))
     elif starters > 1:
-        problems.append(f"  relics.md: 有 {starters} 个「初始」遗物，一个角色只能有 1 个")
+        problems.append(issue(
+            "RELIC_MULTIPLE_STARTERS",
+            f"  relics.md: 有 {starters} 个「初始」遗物，一个角色只能有 1 个",
+            sheet=SHEET_OF["relic"], actual=starters, expected=1))
 
     for rarity in ("Common", "Uncommon", "Rare"):
         if counts.get(rarity, 0) < 3:
-            infos.append(
-                f"relics.md: {rarity} 只有 {counts.get(rarity, 0)} 个，建议至少 3 个（奖励按档位抽）"
-            )
+            infos.append(issue(
+                "RELIC_RARITY_THIN",
+                f"relics.md: {rarity} 只有 {counts.get(rarity, 0)} 个，建议至少 3 个（奖励按档位抽）",
+                sheet=SHEET_OF["relic"], field=rarity,
+                actual=counts.get(rarity, 0), expected=3))
     return problems, infos
 
 
-def validate_mechanics(mechs: list[dict]) -> list[str]:
-    problems: list[str] = []
+def validate_mechanics(mechs: list[dict]) -> list[dict]:
+    problems: list[dict] = []
     seen: set[str] = set()
     for m in mechs:
         if not m["name"].strip() or m.get("status") == "待删除":
             continue
         where = f"  mechanics.md 第 {m['line']} 行 [{m['name']}]"
+        common = {"sheet": SHEET_OF["mechanic"], "kind": "mechanics",
+                  "entry": m["name"], "line": m["line"]}
         if m["name"] in seen:
-            problems.append(f"{where}: 机制名重复")
+            problems.append(issue("MECHANIC_NAME_DUPLICATE", f"{where}: 机制名重复", **common))
         seen.add(m["name"])
         for field in ("范围", "一句话"):
             if not m["_raw"].get(field):
-                problems.append(f"{where}: 缺少必填字段「{field}」")
+                problems.append(issue(
+                    "MECHANIC_MISSING_FIELD", f"{where}: 缺少必填字段「{field}」",
+                    field=field, **common))
         if m["scope"] and m["scope"] not in ("关键字", "单卡"):
-            problems.append(f"{where}: 范围「{m['scope']}」只能是 关键字 或 单卡")
+            problems.append(issue(
+                "MECHANIC_SCOPE_INVALID",
+                f"{where}: 范围「{m['scope']}」只能是 关键字 或 单卡",
+                field="范围", actual=m["scope"], **common))
     return problems
 
 
 def cross_check(
     cards: list[dict], powers: list[dict], mechs: list[dict], relics: list[dict]
-) -> tuple[list[str], list[str]]:
+) -> tuple[list[dict], list[dict]]:
     """Card/relic text may only reference defined powers; report unused definitions."""
-    problems: list[str] = []
-    infos: list[str] = []
+    problems: list[dict] = []
+    infos: list[dict] = []
     defined = {p["name"] for p in powers if p["name"].strip()}
     used_powers: set[str] = set()
     used_mechs: set[str] = set()
 
-    def check_statuses(text: str, where: str) -> None:
+    def check_statuses(text: str, where: str, fields: dict) -> None:
         for status in STATUS_RE.findall(text):
             name = status[1].strip()
             if name in VANILLA_STATUS or name.lower() in VANILLA_EN:
@@ -732,16 +822,19 @@ def cross_check(
             if name in defined:
                 used_powers.add(name)
             else:
-                problems.append(
-                    f"{where}: 用到了未定义的「{name}」——请先写进 powers.md，或改用原版状态"
-                )
+                problems.append(issue(
+                    "DESIGN_UNDEFINED_STATUS",
+                    f"{where}: 用到了未定义的「{name}」——请先写进 powers.md，或改用原版状态",
+                    field="描述", actual=name,
+                    hint="先在设计表 powers.md 补一条，再写代码", **fields))
 
     for c in cards:
         if c["disabled"] or not c["name"].strip() or c.get("status") == "待删除":
             continue
         where = f"  cards.md 第 {c['line']} 行 [{c['name']}]"
+        fields = {"sheet": SHEET_OF_CARD, "kind": "cards", "entry": c["name"], "line": c["line"]}
         text = " ".join([c["base_raw"], c["upgrade_raw"], c["notes"]])
-        check_statuses(text, where)
+        check_statuses(text, where, fields)
         for m in mechs:
             if m["name"].strip() and m["name"] in text:
                 used_mechs.add(m["name"])
@@ -750,18 +843,25 @@ def cross_check(
         if r["disabled"] or not r["name"].strip() or r.get("status") == "待删除":
             continue
         where = f"  relics.md 第 {r['line']} 行 [{r['name']}]"
+        fields = {"sheet": SHEET_OF["relic"], "kind": "relics", "entry": r["name"], "line": r["line"]}
         text = " ".join([r["effect"], r["notes"]])
-        check_statuses(text, where)
+        check_statuses(text, where, fields)
         for m in mechs:
             if m["name"].strip() and m["name"] in text:
                 used_mechs.add(m["name"])
 
     for p in powers:
         if p["name"].strip() and p["name"] not in used_powers:
-            infos.append(f"powers.md: 「{p['name']}」还没有任何卡牌或遗物引用")
+            infos.append(issue(
+                "POWER_UNUSED",
+                f"powers.md: 「{p['name']}」还没有任何卡牌或遗物引用",
+                sheet=SHEET_OF["power"], kind="powers", entry=p["name"], line=p["line"]))
     for m in mechs:
         if m["name"].strip() and m["name"] not in used_mechs:
-            infos.append(f"mechanics.md: 机制「{m['name']}」还没有任何卡牌提到（记得在卡牌文本或备注里写出名字）")
+            infos.append(issue(
+                "MECHANIC_UNUSED",
+                f"mechanics.md: 机制「{m['name']}」还没有任何卡牌提到（记得在卡牌文本或备注里写出名字）",
+                sheet=SHEET_OF["mechanic"], kind="mechanics", entry=m["name"], line=m["line"]))
 
     return problems, infos
 
@@ -769,15 +869,17 @@ def cross_check(
 # --------------------------------------------------------------------------- workflow queue
 
 
-def build_queue(items: list[tuple[str, dict]], code_index: dict[tuple[str, str], dict]) -> tuple[list[str], list[str]]:
+def build_queue(items: list[tuple[str, dict]], code_index: dict[tuple[str, str], dict]) -> tuple[list[dict], list[dict]]:
     """Consistency checks between the workflow tags and the actual source files."""
-    problems: list[str] = []
-    infos: list[str] = []
+    problems: list[dict] = []
+    infos: list[dict] = []
     for kind, item in items:
         name = item["name"].strip()
         if not name or item.get("disabled"):
             continue
         where = f"  {kind} 第 {item['line']} 行 [{name}]"
+        fields = {"sheet": SHEET_OF[KIND_SINGULAR[kind]], "kind": kind,
+                  "entry": name, "line": item["line"]}
         status = item.get("status", "")
         info = code_index.get((KIND_SINGULAR.get(kind, kind), name))
         # 机制（mechanic）通常由某个 power 承载：允许用同名 power / card / relic 命中
@@ -789,13 +891,25 @@ def build_queue(items: list[tuple[str, dict]], code_index: dict[tuple[str, str],
         in_code = info is not None
 
         if not status:
-            infos.append(f"{where}: 没有状态标记（{'/'.join(STATUS_TAGS)}）")
+            infos.append(issue(
+                "ENTRY_NO_STATUS",
+                f"{where}: 没有状态标记（{'/'.join(STATUS_TAGS)}）",
+                **fields))
         elif status == "已实装" and not in_code:
-            problems.append(f"{where}: 标了「已实装」，但 src 里找不到同名 title")
+            problems.append(issue(
+                "STATUS_DONE_NOT_IN_CODE",
+                f"{where}: 标了「已实装」，但 src 里找不到同名 title",
+                actual=status, **fields))
         elif status == "待实装" and in_code:
-            problems.append(f"{where}: 标了「待实装」，但 {info['file']} 已存在同名")
+            problems.append(issue(
+                "STATUS_TODO_ALREADY_IN_CODE",
+                f"{where}: 标了「待实装」，但 {info['file']} 已存在同名",
+                path=info["file"], actual=status, **fields))
         elif status == "待删除" and not in_code:
-            infos.append(f"{where}: 标了「待删除」，代码里已经没有了——这一条可以直接从 md 删掉")
+            infos.append(issue(
+                "STATUS_DELETE_ALREADY_GONE",
+                f"{where}: 标了「待删除」，代码里已经没有了——这一条可以直接从 md 删掉",
+                **fields))
     return problems, infos
 
 
@@ -891,6 +1005,31 @@ def _head_text(path: Path) -> str | None:
         return None
 
 
+CHANGED_SHEETS = (("cards.md", "card"), ("powers.md", "power"),
+                  ("mechanics.md", "mechanic"), ("relics.md", "relic"))
+
+
+def collect_changed(design_dir: Path) -> tuple[dict | None, str | None]:
+    """{sheet: {added, modified, removed}}；git 不可用时返回 (None, 提示语)。"""
+    result: dict[str, dict] = {}
+    for name, kind in CHANGED_SHEETS:
+        path = design_dir / name
+        if not path.exists():
+            continue
+        head = _head_text(path)
+        if head is None:
+            return None, "（不在 git 仓库里，跳过 --changed）"
+
+        old = _blocks_by_name(head, kind)
+        new = _blocks_by_name(path.read_text(encoding="utf-8-sig"), kind)
+        added = [n for n in new if n not in old]
+        removed = [n for n in old if n not in new]
+        modified = [n for n in new if n in old and new[n] != old[n]]
+        if added or removed or modified:
+            result[name] = {"added": added, "modified": modified, "removed": removed}
+    return result, None
+
+
 def print_changed(design_dir: Path, items: list[tuple[str, dict]] | None = None) -> None:
     """Entries added or edited since the last commit - catches untagged edits too.
 
@@ -901,37 +1040,31 @@ def print_changed(design_dir: Path, items: list[tuple[str, dict]] | None = None)
     if items:
         spec = {(KIND_SINGULAR.get(kind, kind), item["name"]): (kind, item) for kind, item in items}
 
-    total = 0
-    for name, kind in (("cards.md", "card"), ("powers.md", "power"),
-                       ("mechanics.md", "mechanic"), ("relics.md", "relic")):
-        path = design_dir / name
-        if not path.exists():
-            continue
-        head = _head_text(path)
-        if head is None:
-            print("（不在 git 仓库里，跳过 --changed）")
-            return
+    changes, error = collect_changed(design_dir)
+    if error:
+        print(error)
+        return
 
-        old = _blocks_by_name(head, kind)
-        new = _blocks_by_name(path.read_text(encoding="utf-8-sig"), kind)
-        added = [n for n in new if n not in old]
-        removed = [n for n in old if n not in new]
-        modified = [n for n in new if n in old and new[n] != old[n]]
-        if added or removed or modified:
-            total += len(added) + len(removed) + len(modified)
-            print(f"\n{name}")
-            for label, rows in (("新增", added), ("修改", modified), ("删除", removed)):
-                if rows:
-                    print(f"  {label}（{len(rows)}）: " + "、".join(rows))
-            if spec:
-                singular = KIND_SINGULAR.get(kind, kind)
-                for label, rows in (("新增", added), ("修改", modified)):
-                    for entry in rows:
-                        hit = spec.get((singular, entry))
-                        if hit:
-                            print(f"    {label} {entry}: {_spec_line(hit[0], hit[1])}")
-                        else:
-                            print(f"    {label} {entry}: （表里已找不到这一条，可能是改名前后的残留）")
+    total = 0
+    for name, kind in CHANGED_SHEETS:
+        entry = changes.get(name)
+        if not entry:
+            continue
+        added, modified, removed = entry["added"], entry["modified"], entry["removed"]
+        total += len(added) + len(removed) + len(modified)
+        print(f"\n{name}")
+        for label, rows in (("新增", added), ("修改", modified), ("删除", removed)):
+            if rows:
+                print(f"  {label}（{len(rows)}）: " + "、".join(rows))
+        if spec:
+            singular = KIND_SINGULAR.get(kind, kind)
+            for label, rows in (("新增", added), ("修改", modified)):
+                for entry_name in rows:
+                    hit = spec.get((singular, entry_name))
+                    if hit:
+                        print(f"    {label} {entry_name}: {_spec_line(hit[0], hit[1])}")
+                    else:
+                        print(f"    {label} {entry_name}: （表里已找不到这一条，可能是改名前后的残留）")
     if total == 0:
         print("设计表自上次提交以来没有变化")
 
@@ -1000,9 +1133,9 @@ VAR_BUILTIN = {"Amount", "energyPrefix", "singleStarIcon", "IfUpgraded", "Name",
 VAR_INJECTED = {"ReturnNote", "HitNote", "InCombat", "OnTable", "IsTargeting", "TargetType", "GainsBlock", "IsOstyAlive"}
 
 
-def check_var_names(src_dir: Path) -> list[str]:
+def check_var_names(src_dir: Path) -> list[dict]:
     """描述里出现的 {Var} 必须是同一个类里声明过的 DynamicVar（否则会原样显示成 {Var}）。"""
-    problems: list[str] = []
+    problems: list[dict] = []
     for path in sorted(src_dir.rglob("*.cs")):
         text = path.read_text(encoding="utf-8-sig")
         starts = [m.start() for m in CLASS_START_RE.finditer(text)]
@@ -1036,13 +1169,17 @@ def check_var_names(src_dir: Path) -> list[str]:
                     name = ph.group(1)
                     if name in VAR_BUILTIN or name in VAR_INJECTED or name in declared:
                         continue
-                    problems.append(f"  {path.name} [{title}] 描述里的 {{{name}}} 不是本类声明过的变量")
+                    problems.append(issue(
+                        "CODE_UNDECLARED_VAR",
+                        f"  {path.name} [{title}] 描述里的 {{{name}}} 不是本类声明过的变量",
+                        path=path, entry=title, field="description", actual=name,
+                        line=text.count("\n", 0, desc_m.start()) + 1))
     return problems
 
 
-def check_energy_icons(src_dir: Path) -> list[str]:
+def check_energy_icons(src_dir: Path) -> list[dict]:
     """描述里写「N点能量」时，必须用能量图标占位符，否则卡面会显示文字而不是图标。"""
-    problems: list[str] = []
+    problems: list[dict] = []
     desc_re = re.compile(r'\("(?:description|smartDescription)",\s*"((?:[^"\\]|\\.)*)"\)')
     for path in sorted(src_dir.rglob("*.cs")):
         text = path.read_text(encoding="utf-8-sig")
@@ -1052,20 +1189,21 @@ def check_energy_icons(src_dir: Path) -> list[str]:
             if not re.search(r"\d+\s*点能量", body):
                 continue
             line = text.count("\n", 0, m.start()) + 1
-            problems.append(
+            problems.append(issue(
+                "CODE_ENERGY_ICON_MISSING",
                 f"  {path.name}:{line} 描述里的「点能量」没有用图标占位"
-                f"（应写 {{Energy:energyIcons()}} 或 {{energyPrefix:energyIcons(N)}}）"
-            )
+                f"（应写 {{Energy:energyIcons()}} 或 {{energyPrefix:energyIcons(N)}}）",
+                path=path, line=line, field="description"))
     return problems
 
 
-def check_literal_numbers(items: list[tuple[str, dict]], code_desc: dict[tuple[str, str], tuple[str, str]]) -> list[str]:
+def check_literal_numbers(items: list[tuple[str, dict]], code_desc: dict[tuple[str, str], tuple[str, str]]) -> list[dict]:
     """代码描述里写死的「N层 / N张 / N点 / N次」必须在设计表文本里出现。
 
     变量占位（{Damage:diff()} 等）先剔除，所以只会检查硬编码的数字；
     这正是「卡面写 5 层 / 抽 2，设计表改成 9 层 / 抽 1」这类漂移的检测点。
     """
-    problems: list[str] = []
+    problems: list[dict] = []
     seen: set[tuple[str, str]] = set()
     for kind, item in items:
         if kind != "cards":
@@ -1088,13 +1226,17 @@ def check_literal_numbers(items: list[tuple[str, dict]], code_desc: dict[tuple[s
             if marker in seen:
                 continue
             seen.add(marker)
-            problems.append(f"  cards [{name}]: 代码里的「{token}」在设计表里找不到")
+            problems.append(issue(
+                "TEXT_LITERAL_NUMBER_MISSING",
+                f"  cards [{name}]: 代码里的「{token}」在设计表里找不到",
+                sheet=SHEET_OF_CARD, kind="cards", entry=name, line=item["line"],
+                path=code_desc[key][0], actual=token))
     return problems
 
 
-def check_text_matches(items: list[tuple[str, dict]], code_desc: dict[tuple[str, str], tuple[str, str]]) -> list[str]:
+def check_text_matches(items: list[tuple[str, dict]], code_desc: dict[tuple[str, str], tuple[str, str]]) -> list[dict]:
     """The card text in the sheet and in C# must be the same sentence (numbers excepted)."""
-    problems: list[str] = []
+    problems: list[dict] = []
     for kind, item in items:
         name = item["name"].strip()
         key = (KIND_SINGULAR.get(kind, kind), name)
@@ -1104,8 +1246,10 @@ def check_text_matches(items: list[tuple[str, dict]], code_desc: dict[tuple[str,
         path, desc = code_desc[key]
         if kind == "cards":
             sheet = _effect_part(str(item.get("base_raw") or ""))
+            field = "基础"
         else:
             sheet = str(item.get("description") or "")
+            field = "描述"
             if not sheet.strip():
                 continue
             if "{" in sheet:
@@ -1113,17 +1257,19 @@ def check_text_matches(items: list[tuple[str, dict]], code_desc: dict[tuple[str,
                 continue
         a, b = _skeleton(sheet, from_code=False), _skeleton(desc, from_code=True)
         if a != b:
-            problems.append(
+            problems.append(issue(
+                "TEXT_SHAPE_MISMATCH",
                 f"{where}: 文本与 {path} 不一致\n"
                 f"      设计表: {a}\n"
-                f"      代码里: {b}"
-            )
+                f"      代码里: {b}",
+                sheet=SHEET_OF[KIND_SINGULAR[kind]], kind=kind, entry=name,
+                line=item["line"], field=field, expected=a, actual=b, path=path))
     return problems
 
 
-def check_sentence_end(items: list[tuple[str, dict]]) -> list[str]:
+def check_sentence_end(items: list[tuple[str, dict]]) -> list[dict]:
     """Every Chinese display sentence must be closed with 。 (English text is exempt)."""
-    problems: list[str] = []
+    problems: list[dict] = []
     enders = ("。", "！", "？", "!", "?", "…")
     for kind, item in items:
         name = item["name"].strip()
@@ -1135,9 +1281,12 @@ def check_sentence_end(items: list[tuple[str, dict]]) -> list[str]:
             if not value or not any("\u4e00" <= ch <= "\u9fff" for ch in value):
                 continue
             if not value.endswith(enders):
-                problems.append(
-                    f"  {kind} 第 {item['line']} 行 [{name}]: 「{field}」没有以句号结尾（跑 normalize_text.py）"
-                )
+                problems.append(issue(
+                    "TEXT_NO_SENTENCE_END",
+                    f"  {kind} 第 {item['line']} 行 [{name}]: 「{field}」没有以句号结尾（跑 normalize_text.py）",
+                    sheet=SHEET_OF[KIND_SINGULAR[kind]], kind=kind, entry=name,
+                    line=item["line"], field=field, actual=value[-8:],
+                    hint="python tools/normalize_text.py -c <角色> 会自动补句号"))
     return problems
 
 
@@ -1149,96 +1298,23 @@ def inconsistent_names(items: list[tuple[str, dict]], src_dir: Path) -> set[str]
         + check_keywords(items, scan_code_keywords(src_dir))
         + check_text_matches(items, scan_code_descriptions(src_dir))
     )
-    for msg in messages:
-        m = re.search(r"\[(.+?)\]", msg)
-        if m:
-            names.add(m.group(1))
+    for item in messages:
+        entry = item.get("entry")
+        if entry:
+            names.add(entry)
     return names
 
 
-# --------------------------------------------------------------------------- main
+# --------------------------------------------------------------------------- 校验编排
 
 
-def main(argv: list[str]) -> int:
-    args: list[str] = []
-    skip_next = False
-    for a in argv[1:]:
-        if skip_next:
-            skip_next = False
-        elif a in ("-c", "--character"):
-            skip_next = True
-        elif not a.startswith("--"):
-            args.append(a)
-    as_json = "--json" in argv
-    todo_only = "--todo" in argv
-    default_dir = PROJECT / "design"
-    cards_path = Path(args[0]) if args else default_dir / "cards.md"
-    design_dir = cards_path.parent
-    if not cards_path.exists():
-        raise SystemExit(
-            f"路径不存在：{cards_path}"
-            f"（角色 {PROJECT.parent.parent.name}；用 -c/--character 指定角色）"
-        )
+def run_checks(
+    cards: list[dict], powers: list[dict], mechs: list[dict], relics: list[dict], design_dir: Path
+) -> tuple[list[dict], list[dict], list[tuple[str, dict]], dict]:
+    """跑全部校验，返回 (problems, infos, items, code_index)。
 
-    cards = parse_cards(cards_path)
-    powers = parse_powers(design_dir / "powers.md")
-    mechs = parse_mechanics(design_dir / "mechanics.md")
-    relics = parse_relics(design_dir / "relics.md")
-
-    active_cards = [c for c in cards if not c["disabled"] and c["name"].strip()]
-    active_powers = [p for p in powers if p["name"].strip()]
-    active_mechs = [m for m in mechs if m["name"].strip()]
-    active_relics = [r for r in relics if not r["disabled"] and r["name"].strip()]
-
-    if as_json:
-        pending_only = "--pending" in argv
-        if pending_only:
-            active_cards = [c for c in active_cards if c.get("status") != "已实装"]
-            active_powers = [p for p in active_powers if p.get("status") != "已实装"]
-            active_mechs = [m for m in active_mechs if m.get("status") != "已实装"]
-            active_relics = [r for r in active_relics if r.get("status") != "已实装"]
-        print(json.dumps(
-            {"cards": active_cards, "powers": active_powers, "mechanics": active_mechs, "relics": active_relics},
-            ensure_ascii=False, indent=2,
-        ))
-        return 0
-
-    items_for_modes: list[tuple[str, dict]] = (
-        [("cards", c) for c in cards]
-        + [("powers", p) for p in powers]
-        + [("mechanics", m) for m in mechs]
-        + [("relics", r) for r in relics]
-    )
-
-    # Cheap modes for the per-round workflow: no full-sheet reading needed.
-    if "--pending" in argv:
-        print_pending(items_for_modes, scan_code_index(design_dir.parent / "src"))
-        return 0
-    if "--changed" in argv:
-        print_changed(design_dir, items_for_modes)
-        return 0
-
-    print(f"卡牌表: {cards_path}")
-    print(f"  解析到 {len(cards)} 条（有效 {len(active_cards)} 张）")
-    print(f"状态表: {design_dir / 'powers.md'}  →  {len(active_powers)} 个自定义状态")
-    print(f"机制表: {design_dir / 'mechanics.md'}  →  {len(active_mechs)} 个机制")
-    print(f"遗物表: {design_dir / 'relics.md'}  →  {len(active_relics)} 个遗物\n")
-
-    counts: dict[str, int] = {}
-    types: dict[str, int] = {}
-    for c in active_cards:
-        counts[c["rarity"] or "?"] = counts.get(c["rarity"] or "?", 0) + 1
-        types[c["type"]] = types.get(c["type"], 0) + 1
-    print("稀有度: " + "  ".join(f"{r}={counts.get(r, 0)}" for r in ("Basic", "Common", "Uncommon", "Rare", "Token")))
-    print("类型  : " + "  ".join(f"{t}={n}" for t, n in sorted(types.items())))
-
-    if active_relics:
-        rcounts: dict[str, int] = {}
-        for r in active_relics:
-            rcounts[r["rarity"] or "?"] = rcounts.get(r["rarity"] or "?", 0) + 1
-        print("遗物  : " + "  ".join(f"{k}={v}" for k, v in sorted(rcounts.items())))
-    print()
-
+    人读输出和 `--json` 共用这一份，顺序即人读输出的顺序 —— 两边不会漂。
+    """
     relic_problems, relic_infos = validate_relics(relics)
     card_problems, card_infos = validate_cards(cards)
     problems = card_problems + validate_powers(powers) + validate_mechanics(mechs) + relic_problems
@@ -1270,25 +1346,184 @@ def main(argv: list[str]) -> int:
     problems += check_literal_numbers(items, code_desc)
     problems += check_sentence_end(items)
     problems += check_units(items)
+    return problems, infos, items, code_index
+
+
+def _json_pending_buckets(
+    active_cards: list[dict], active_powers: list[dict],
+    active_mechs: list[dict], active_relics: list[dict], code_index: dict
+) -> dict:
+    """待办条目（未标已实装）+ 每条的代码落点。"""
+
+    def annotate(kind: str, item: dict) -> dict:
+        info = code_index.get((KIND_SINGULAR[kind], item["name"].strip()))
+        out = dict(item)
+        out["sheet"] = SHEET_OF[KIND_SINGULAR[kind]]
+        out["code_file"] = info["file"] if info else None
+        return out
+
+    return {
+        "cards": [annotate("cards", c) for c in active_cards if c.get("status") != "已实装"],
+        "powers": [annotate("powers", p) for p in active_powers if p.get("status") != "已实装"],
+        "mechanics": [annotate("mechanics", m) for m in active_mechs if m.get("status") != "已实装"],
+        "relics": [annotate("relics", r) for r in active_relics if r.get("status") != "已实装"],
+    }
+
+
+def run_json(
+    mode: str,
+    argv: list[str],
+    character: str,
+    design_dir: Path,
+    cards: list[dict],
+    powers: list[dict],
+    mechs: list[dict],
+    relics: list[dict],
+    active_cards: list[dict],
+    active_powers: list[dict],
+    active_mechs: list[dict],
+    active_relics: list[dict],
+    counts: dict,
+) -> int:
+    tool = "cardspec"
+    src_dir = design_dir.parent / "src"
+
+    if "--pending" in argv:
+        data = _json_pending_buckets(active_cards, active_powers, active_mechs,
+                                     active_relics, scan_code_index(src_dir))
+        return emit(build_envelope(tool=tool, character=character, command="pending",
+                                   issues=[], data=data, counts=counts))
+
+    if "--changed" in argv:
+        changes, error = collect_changed(design_dir)
+        return emit(build_envelope(
+            tool=tool, character=character, command="changed", issues=[],
+            data={"sheets": changes or {}, "in_git": error is None}, counts=counts))
+
+    problems, infos, _items, _code_index = run_checks(cards, powers, mechs, relics, design_dir)
+    data = None
+    if mode == "full":
+        data = {"cards": active_cards, "powers": active_powers,
+                "mechanics": active_mechs, "relics": active_relics}
+    return emit(build_envelope(
+        tool=tool, character=character, command="check",
+        issues=problems + infos, data=data, counts=counts,
+        # summary 模式只给计数：问题清单要么用 --json=issues 拿，要么用 --json 拿全量。
+        include_issues=mode != "summary",
+    ))
+
+
+# --------------------------------------------------------------------------- main
+
+
+def main(argv: list[str]) -> int:
+    args: list[str] = []
+    skip_next = False
+    for a in argv[1:]:
+        if skip_next:
+            skip_next = False
+        elif a in ("-c", "--character"):
+            skip_next = True
+        elif not a.startswith("--"):
+            args.append(a)
+    json_mode = parse_json_mode(argv)
+    todo_only = "--todo" in argv
+    default_dir = PROJECT / "design"
+    cards_path = Path(args[0]) if args else default_dir / "cards.md"
+    design_dir = cards_path.parent
+
+    character = ""
+    if json_mode:
+        enable_utf8_stdout()
+        character = resolve_character(argv)
+
+    if not cards_path.exists():
+        if json_mode:
+            return emit(build_envelope(
+                tool="cardspec", character=character, command="check",
+                issues=[issue("SHEETS_NOT_FOUND", f"路径不存在：{cards_path}",
+                              path=cards_path,
+                              hint="用 -c/--character 指定角色（例如 -c saria）")],
+                counts={}))
+        raise SystemExit(
+            f"路径不存在：{cards_path}"
+            f"（角色 {PROJECT.parent.parent.name}；用 -c/--character 指定角色）"
+        )
+
+    cards = parse_cards(cards_path)
+    powers = parse_powers(design_dir / "powers.md")
+    mechs = parse_mechanics(design_dir / "mechanics.md")
+    relics = parse_relics(design_dir / "relics.md")
+
+    active_cards = [c for c in cards if not c["disabled"] and c["name"].strip()]
+    active_powers = [p for p in powers if p["name"].strip()]
+    active_mechs = [m for m in mechs if m["name"].strip()]
+    active_relics = [r for r in relics if not r["disabled"] and r["name"].strip()]
+
+    if json_mode:
+        return run_json(
+            json_mode, argv, character, design_dir, cards, powers, mechs, relics,
+            active_cards, active_powers, active_mechs, active_relics,
+            counts={"cards": len(active_cards), "powers": len(active_powers),
+                    "mechanics": len(active_mechs), "relics": len(active_relics)},
+        )
+
+    items_for_modes: list[tuple[str, dict]] = (
+        [("cards", c) for c in cards]
+        + [("powers", p) for p in powers]
+        + [("mechanics", m) for m in mechs]
+        + [("relics", r) for r in relics]
+    )
+
+    # Cheap modes for the per-round workflow: no full-sheet reading needed.
+    if "--pending" in argv:
+        print_pending(items_for_modes, scan_code_index(design_dir.parent / "src"))
+        return EXIT_OK
+    if "--changed" in argv:
+        print_changed(design_dir, items_for_modes)
+        return EXIT_OK
+
+    print(f"卡牌表: {cards_path}")
+    print(f"  解析到 {len(cards)} 条（有效 {len(active_cards)} 张）")
+    print(f"状态表: {design_dir / 'powers.md'}  →  {len(active_powers)} 个自定义状态")
+    print(f"机制表: {design_dir / 'mechanics.md'}  →  {len(active_mechs)} 个机制")
+    print(f"遗物表: {design_dir / 'relics.md'}  →  {len(active_relics)} 个遗物\n")
+
+    counts: dict[str, int] = {}
+    types: dict[str, int] = {}
+    for c in active_cards:
+        counts[c["rarity"] or "?"] = counts.get(c["rarity"] or "?", 0) + 1
+        types[c["type"]] = types.get(c["type"], 0) + 1
+    print("稀有度: " + "  ".join(f"{r}={counts.get(r, 0)}" for r in ("Basic", "Common", "Uncommon", "Rare", "Token")))
+    print("类型  : " + "  ".join(f"{t}={n}" for t, n in sorted(types.items())))
+
+    if active_relics:
+        rcounts: dict[str, int] = {}
+        for r in active_relics:
+            rcounts[r["rarity"] or "?"] = rcounts.get(r["rarity"] or "?", 0) + 1
+        print("遗物  : " + "  ".join(f"{k}={v}" for k, v in sorted(rcounts.items())))
+    print()
+
+    problems, infos, items, code_index = run_checks(cards, powers, mechs, relics, design_dir)
 
     print_queue(items, {name: info["file"] for (_k, name), info in code_index.items()})
 
     for info in infos:
-        print(f"提示: {info}")
+        print(f"提示: {info['message']}")
 
     if problems:
         print(f"\n发现 {len(problems)} 个问题:")
         for p in problems:
-            print(p)
-        return 1
+            print(p["message"])
+        return EXIT_ISSUES
 
     if todo_only:
         untouched = sum(1 for _, i in items if i.get("status") == "已实装")
         print(f"\n已实装 {untouched} 条（跳过），其余见上。")
-        return 0
+        return EXIT_OK
 
     print("\n校验通过 ✅")
-    return 0
+    return EXIT_OK
 
 
 if __name__ == "__main__":
