@@ -135,7 +135,8 @@ def check_envelope(
     ck.check(envelope.get("schema") == SCHEMA, f"{label}.schema", repr(envelope.get("schema")))
     ck.check(envelope.get("character") == character, f"{label}.character 应为 {character}",
              repr(envelope.get("character")))
-    ck.check(envelope.get("tool") in ("cardspec", "design_check", "build_pck", "assets_sync"),
+    ck.check(envelope.get("tool") in ("cardspec", "design_check", "build_pck", "assets_sync",
+                                      "release_check", "tag_implemented"),
              f"{label}.tool 非法", repr(envelope.get("tool")))
     ck.check(envelope.get("command") == command, f"{label}.command 应为 {command}",
              repr(envelope.get("command")))
@@ -356,6 +357,20 @@ def main(argv: list[str]) -> int:
                             if i["code"].startswith("ASSET_DEPLOY_")]
             ck.check(not deploy_codes,
                      f"assets_sync --source-only [{character}] 不应报部署层问题", str(deploy_codes[:5]))
+
+        # 发版检查 + 标记工具：只验证信封契约（内容取决于角色当前状态）
+        code, out, err = run_tool(str(TOOLS / "release_check.py"), "-c", character, "--json=issues")
+        check_envelope(ck, f"release_check --json=issues [{character}]", code, out, err,
+                       character=character, mode="issues", command="check")
+
+        code, out, err = run_tool(str(TOOLS / "tag_implemented.py"), "-c", character,
+                                  "--dry-run", "--json=issues")
+        envelope = check_envelope(ck, f"tag_implemented --json=issues [{character}]", code, out, err,
+                                  character=character, mode="issues", command="plan")
+        if envelope is not None:
+            ck.check(envelope["ok"], f"tag_implemented [{character}] 不应有 error")
+            ck.check(envelope["summary"].get("updated", 0) == 0,
+                     f"tag_implemented --dry-run [{character}] 不应改动任何条目")
 
         # 人读输出还在，且不是回归成报错
         code, out, err = run_tool(cardspec, "-c", character)

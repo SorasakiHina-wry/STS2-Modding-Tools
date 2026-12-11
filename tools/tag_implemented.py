@@ -4,19 +4,32 @@
 判定：条目的 名称 在本体代码里出现过 ("title", "名称")。
 备注后面的补充说明会保留；「修改了牌效/数值」这类临时说明会被丢掉。
 
-    python tools/tag_implemented.py --dry-run
-    python tools/tag_implemented.py
+    python tools/tag_implemented.py -c saria --dry-run
+    python tools/tag_implemented.py -c saria
+    python tools/tag_implemented.py -c saria --json
 """
 from __future__ import annotations
 
+import argparse
 import re
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _charpaths import project_from_argv  # noqa: E402
+from _charpaths import add_character_arg, character_from_argv, paths  # noqa: E402
+from _jsonio import (  # noqa: E402
+    EXIT_OK,
+    JSON_MODES,
+    build_envelope,
+    emit,
+    enable_utf8_stdout,
+    parse_json_out,
+    rel,
+    resolve_character,
+    usage_error,
+)
 
-PROJECT = project_from_argv()
+PROJECT = paths(character_from_argv()).project
 
 ROOT = PROJECT
 SRC = ROOT / "src"
@@ -53,16 +66,42 @@ def _strip_parenthetical(note: str, *, keep_tail: bool = True) -> str:
 
 
 def main(argv: list[str]) -> int:
-    dry_run = "--dry-run" in argv
+    parser = add_character_arg(argparse.ArgumentParser(
+        description="把已实装的条目标成 已实装，并清理备注里的括号说明"))
+    parser.add_argument("--dry-run", action="store_true", help="只预览，不写文件")
+    parser.add_argument("--clean", action="store_true",
+                        help="兼容旧用法：清理一直是无条件的，保留这个开关只是不报「未知参数」")
+    parser.add_argument("--json", nargs="?", const="full", default=None,
+                        help="输出 JSON 信封：--json / --json=issues / --json=summary")
+    parser.add_argument("--json-out", metavar="PATH", default=None,
+                        help="同时把信封以 UTF-8 写入该文件")
+    args = parser.parse_args(argv[1:])
+
+    json_mode = args.json
+    out_file = parse_json_out(argv)
+    if json_mode is not None:
+        if json_mode not in JSON_MODES:
+            usage_error(f"--json 的值只能是 {'/'.join(JSON_MODES)}，收到「{json_mode}」")
+        enable_utf8_stdout()
+        character = resolve_character(argv)
+    elif out_file is not None:
+        usage_error("--json-out 只能和 --json 一起用")
+    else:
+        character = args.character
+
+    project = paths(character).project
+    src = project / "src"
+    design = project / "design"
+    dry_run = args.dry_run
 
     titles: set[str] = set()
-    for path in SRC.rglob("*.cs"):
+    for path in src.rglob("*.cs"):
         titles.update(TITLE_RE.findall(path.read_text(encoding="utf-8")))
 
     changed: list[tuple[str, str, str]] = []
     cleaned: list[tuple[str, str]] = []
-    clean = "--clean" in argv
-    for doc in sorted(DESIGN.glob("*.md")):
+    written: list[Path] = []
+    for doc in sorted(design.glob("*.md")):
         text = doc.read_text(encoding="utf-8")
         pieces: list[str] = []
         pos = 0
@@ -95,6 +134,28 @@ def main(argv: list[str]) -> int:
         new_text = "".join(pieces)
         if new_text != text and not dry_run:
             doc.write_text(new_text, encoding="utf-8")
+            written.append(doc)
+
+    if json_mode is not None:
+        data = {
+            "dry_run": dry_run,
+            "updated": [{"sheet": doc, "entry": name, "from": old}
+                        for doc, name, old in changed],
+            "cleaned": [{"sheet": doc, "entry": name} for doc, name in cleaned],
+            "written": [rel(path) for path in written],
+        }
+        keep_data = json_mode == "full"
+        envelope = build_envelope(
+            tool="tag_implemented", character=character,
+            command="plan" if dry_run else "apply",
+            issues=[],
+            data=data if keep_data else None,
+            changed=([{"file": rel(path), "kind": "sheet"} for path in written] or None)
+                    if keep_data else None,
+            counts={"updated": len(changed), "cleaned": len(cleaned)},
+            include_issues=json_mode != "summary",
+        )
+        return emit(envelope, out_file)
 
     verb = "将标记" if dry_run else "已标记"
     print(f"{verb} {len(changed)} 项")
@@ -104,7 +165,7 @@ def main(argv: list[str]) -> int:
         print(f"{'将清理' if dry_run else '已清理'} {len(cleaned)} 条已实装备注说明")
         for doc, name in cleaned:
             print(f"  {doc}: {name}")
-    return 0
+    return EXIT_OK
 
 
 if __name__ == "__main__":

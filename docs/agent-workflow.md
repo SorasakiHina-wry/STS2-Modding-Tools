@@ -240,3 +240,19 @@ esources/png/powers/ProbeArmPower.png，
   （源 → 派生），有漂移就中止；`tools/apply.ps1` / `deploy.ps1` 会补重建 PCK 并
   用 `assets_sync.py --deploy` 同步 `images/` `spine/` `audio/`。
   所以「图没同步」「PCK 旧」这两类问题在本地就能拦住。
+
+## 17. 发版前必须过 `release_check`
+
+```powershell
+python tools/release_check.py -c <角色> --expect vX.Y.Z
+```
+
+它检查的都是「单看每项都正常、合起来才发现对不上」的东西：
+
+- 硬性（挡住发版）：manifest 版本号 == `--expect`；git tag `vX.Y.Z` 存在且指向 HEAD；
+  工作区干净（`build/` 产物不算）；`dist/<角色>-<version>.zip` 存在；
+  **zip 内的 PCK 与 `build/<角色>.pck` 同哈希**；zip 内 manifest 版本一致；
+  `build/<角色>.pck` 与当前 `assets/` 内容一致；设计表里 `待实装`/`待修改`/`待删除` 为空。
+- 只警告：有未写状态标记的条目、未推送、工坊工作区产物比 `build/` 旧。
+
+顺序：先 `package.ps1` 出包，再 `release_check` 验包，最后才推 / 发 Release / 传工坊。

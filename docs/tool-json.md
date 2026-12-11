@@ -14,6 +14,8 @@
 | `design_check.py` | `check` | 设计表 ↔ 代码一致性（文本形状、缺失条目） |
 | `build_pck.py` | `build`（默认）/ `check` | 按内容哈希重建 `<角色>.pck`；`--check` 只报告是否需要重建 |
 | `assets_sync.py` | `check`（默认，仅检查模式） | `resources/` ↔ 派生 ↔ 游戏目录三层漂移；`--source-only` 只看前两层 |
+| `release_check.py` | `check` | 发版前一致性：版本号 / tag / 工作区 / zip / PCK / 待办 |
+| `tag_implemented.py` | `plan`（`--dry-run`）/ `apply` | 把已实装条目从 `待实装`/`待修改` 推进到 `已实装` |
 
 ---
 
@@ -230,6 +232,24 @@ python tools/cardspec.py -c saria --json=issues --code=POWER_UNUSED    # 只看�
 | `ASSET_DEPLOY_MISSING` | error | 游戏目录缺少该素材 |
 | `ASSET_DEPLOY_STALE` | error | 游戏目录里的该素材过期 |
 | `ASSET_DEPLOY_EXTRA` | error | 游戏目录里有没有来源的孤立素材 |
+| `RELEASE_MANIFEST_MISSING` | error | 读不到 mod_manifest.json 的 version |
+| `RELEASE_VERSION_MISMATCH` | error | manifest 版本号与 --expect 不一致 |
+| `RELEASE_GIT_UNAVAILABLE` | error | 角色目录不是 git 仓库或读不到 HEAD |
+| `RELEASE_TAG_MISSING` | error | 找不到 vX.Y.Z 的 git tag |
+| `RELEASE_TAG_NOT_HEAD` | error | git tag 没有指向 HEAD |
+| `RELEASE_WORKTREE_DIRTY` | error | 工作区有未提交改动（build/ 产物不算） |
+| `RELEASE_ZIP_MISSING` | error | 找不到 dist/<角色>-<版本>.zip |
+| `RELEASE_ZIP_PCK_MISSING` | error | zip 里没有角色的 PCK |
+| `RELEASE_ZIP_PCK_MISMATCH` | error | zip 内 PCK 与 build/<角色>.pck 不一致 |
+| `RELEASE_ZIP_MANIFEST_MISSING` | error | zip 里没有 mod_manifest.json |
+| `RELEASE_ZIP_MANIFEST_MISMATCH` | error | zip 内 manifest 版本与期望不一致 |
+| `RELEASE_PCK_MISSING` | error | 找不到 build/<角色>.pck |
+| `RELEASE_PCK_STALE` | error | PCK 与 assets/ 的内容哈希不一致（改了没重建） |
+| `RELEASE_PENDING_ENTRIES` | error | 设计表里还有待实装/待修改/待删除 条目 |
+| `RELEASE_UNMARKED_ENTRIES` | warn | 有条目没写状态标记（不挡发版） |
+| `RELEASE_NOT_PUSHED` | info | 本地提交未推送 / 没有上游分支 |
+| `RELEASE_WORKSHOP_STALE` | warn | 工坊工作区里的产物与 build/ 不一致 |
+| `RELEASE_WORKSHOP_MISSING` | info | 没有工坊工作区 |
 <!-- codes:end -->
 
 新增 code 的流程：
