@@ -182,10 +182,17 @@ def main(argv: list[str]) -> int:
         )
         rows.append(f'        ["{ancient}"] = new[] {{ {sets} }},')
 
+    namespace = "Saria"
+    csproj = next(ROOT.glob("*.csproj"), None)
+    if csproj is not None:
+        m = re.search(r"<RootNamespace>([^<]+)</RootNamespace>", csproj.read_text(encoding="utf-8"))
+        if m:
+            namespace = m.group(1).strip()
+
     cs = (
         "using System.Collections.Generic;\n"
         "\n"
-        "namespace Probe;\n"
+        f"namespace {namespace};\n"
         "\n"
         "/// <summary>由 tools/import_writing.py 生成，不要手改。</summary>\n"
         "internal static class ProbeAncientDialogueData\n"
