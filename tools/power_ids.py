@@ -5,7 +5,7 @@
 用途是给状态（power）小图命名 —— 英文代号就是类名，图标文件名按它来。
 
 每行一个状态：`中文名,英文代号,源文件`
-英文代号 = 类名，也就是卡牌/状态 ID 去掉前缀后的部分（`ProbeCalciumArmorPower` → `SARIA-CALCIUM_ARMOR_POWER`）。
+英文代号 = 类名，也就是卡牌/状态 ID 去掉前缀后的部分（`<类名>` → `<角色前缀>-<大写蛇形>`）。
 
     python tools/power_ids.py            # 写入 design/power-ids.md
     python tools/power_ids.py --dry-run  # 只打印
@@ -25,15 +25,18 @@ CLASS_RE = re.compile(r"(?m)^(?:public|internal)?\s*(?:sealed\s+|abstract\s+|sta
 TITLE_RE = re.compile(r'\("title",\s*"([^"]+)"\)')
 HEADING_RE = re.compile(r"^##\s+(.+?)\s*$")
 
-HEADER = """# 状态中文名 ↔ 英文代号 ↔ 源文件（按设计表顺序）
+def build_header(character: str) -> str:
+    """表头里不能写死某个角色的前缀/类名（多角色工作区，会被别的角色直接沿用）。"""
+    prefix = f"{character.upper()}-"
+    return f"""# 状态中文名 ↔ 英文代号 ↔ 源文件（按设计表顺序）
 
 > 由 `tools/power_ids.py` 自动生成，**不要手改**。改设计表后重新跑一次即可。
 >
 > 顺序与 [`powers.md`](powers.md) 一致。
 > 三列：`中文名,英文代号,源文件`。
-> 英文代号就是类名（游戏内状态 ID = `SARIA-` + 大写下划线形式，如
-> `ProbeCalciumArmorPower` → `SARIA-CALCIUM_ARMOR_POWER`）；
-> **状态小图按它命名**（例如 `ProbeCalciumArmorPower.png`）。
+> 英文代号就是类名（游戏内状态 ID = `{prefix}` + 类名的大写下划线形式，如
+> `<类名>` → `{prefix}<类名的大写蛇形>`）；
+> **状态小图按它命名**（例如 `<类名>.png`）。
 >
 > 小图规格：`CustomPackedIconPath`（图集小图，游戏内显示约 32×32）与
 > `CustomBigIconPath`（悬停大图，约 64×64），两者都要提供。
@@ -80,7 +83,8 @@ def section_for(line_no: int, sections: list[tuple[int, str]]) -> str:
 
 def main(argv: list[str]) -> int:
     dry_run = "--dry-run" in argv
-    p = paths(character_from_argv(argv))
+    character = character_from_argv(argv)
+    p = paths(character)
     root = p.project
     powers_md = root / "design" / "powers.md"
     powers = cs.parse_powers(powers_md)
@@ -102,7 +106,7 @@ def main(argv: list[str]) -> int:
         by_section.setdefault(section, []).append(f"{name},{cls},{file_name}")
 
     total = sum(len(v) for v in by_section.values())
-    parts = [HEADER, f"> 当前共 **{total}** 个状态。\n\n"]
+    parts = [build_header(character), f"> 当前共 **{total}** 个状态。\n\n"]
     single = len(by_section) == 1
     for section, rows in by_section.items():
         title = "全部状态" if single else section

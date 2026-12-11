@@ -6,7 +6,7 @@
 
 每行一张卡：`中文名,英文代号,源文件`
 英文代号就是卡牌类的类名，也就是卡牌 ID 去掉前缀后的部分
-（例如 `ProbeStrike` → 游戏内 ID `SARIA-PROBE_STRIKE`）。
+（例如 `<类名>` → 游戏内 ID `<角色前缀>-<类名的大写蛇形>`）。
 
     python tools/card_ids.py            # 写入 design/card-ids.md
     python tools/card_ids.py --dry-run  # 只打印
@@ -19,8 +19,10 @@ from collections import OrderedDict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _charpaths import project_from_argv  # noqa: E402
+from _charpaths import character_from_argv, project_from_argv  # noqa: E402
 import cardspec as cs  # noqa: E402
+
+CHARACTER = character_from_argv()
 
 PROJECT = project_from_argv()
 
@@ -28,14 +30,18 @@ CLASS_RE = re.compile(r"(?m)^(?:public|internal)?\s*(?:sealed\s+|abstract\s+|sta
 TITLE_RE = re.compile(r'\("title",\s*"([^"]+)"\)')
 HEADING_RE = re.compile(r"^##\s+(.+?)\s*$")
 
-HEADER = """# 卡牌中文名 ↔ 英文代号 ↔ 源文件（按设计表顺序）
+def build_header(character: str) -> str:
+    """表头里不能写死某个角色的前缀/类名（多角色工作区，会被别的角色直接沿用）。"""
+    prefix = f"{character.upper()}-"
+    return f"""# 卡牌中文名 ↔ 英文代号 ↔ 源文件（按设计表顺序）
 
 > 由 `tools/card_ids.py` 自动生成，**不要手改**。改设计表后重新跑一次即可。
 >
 > 顺序与 [`cards.md`](cards.md) 一致（同样的分节，同样的先后）。
 > 三列：`中文名,英文代号,源文件`。
-> 英文代号就是类名（游戏内 ID = `SARIA-` + 大写下划线形式，如 `ProbeStrike` → `SARIA-PROBE_STRIKE`）；
-> 按它给卡图命名即可（例如 `ProbeStrike.png`）。
+> 英文代号就是类名（游戏内 ID = `{prefix}` + 类名的大写下划线形式，
+> 例如 `<类名>` → `{prefix}<类名的大写蛇形>`）；
+> 按它给卡图命名即可（例如 `<类名>.png`）。
 
 """
 
@@ -102,7 +108,7 @@ def main(argv: list[str]) -> int:
         by_section.setdefault(section, []).append(f"{name},{cls},{file_name}")
 
     total = sum(len(v) for v in by_section.values())
-    parts = [HEADER]
+    parts = [build_header(CHARACTER)]
     parts.append(f"> 当前共 **{total}** 张卡。\n\n")
     for section, rows in by_section.items():
         parts.append(f"## {section}（{len(rows)} 张）\n\n")

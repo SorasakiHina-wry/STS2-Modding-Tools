@@ -118,6 +118,9 @@ def resource_files(p) -> dict[str, str]:
         if not path.is_file():
             continue
         rel = path.relative_to(root)
+        # 点文件不是素材：.gitkeep 之类的占位符会混进清单、还会误触发派生脚本
+        if rel.name.startswith("."):
+            continue
         if rel.name == "assets_manifest.json":
             continue
         if rel.parts and rel.parts[0] in IGNORED_DIRS:
@@ -139,15 +142,21 @@ def under(files: dict[str, str], rel_dir: str) -> dict[str, str]:
 
 
 def dirty_rules(p, old: dict[str, str], cur: dict[str, str]) -> list[dict]:
-    """哪些派生规则的输入有变化（新增/修改/删除）。"""
+    """哪些派生规则的输入有变化（新增/修改/删除）。
+
+    输入目录现在是空的（例如骨架仓库只放了 `.gitkeep` 占位）就不算 dirty：
+    没有可派生的东西，硬跑 `prepare_icons.py` 之类只会失败。
+    """
     dirty = []
     for rule in DERIVERS:
         changed = 0
+        current_files = 0
         for rel_dir in rule["inputs"]:
             o = under(old, rel_dir)
             c = under(cur, rel_dir)
             changed += len(set(o.items()) ^ set(c.items()))  # 任一 hash 或集合差异
-        if changed:
+            current_files += len(c)
+        if changed and current_files:
             dirty.append({**rule, "changed": changed})
     return dirty
 

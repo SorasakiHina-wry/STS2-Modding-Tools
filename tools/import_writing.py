@@ -16,15 +16,16 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _charpaths import project_from_argv  # noqa: E402
+from _charpaths import character_from_argv, project_from_argv  # noqa: E402
 
+CHARACTER = character_from_argv()
 PROJECT = project_from_argv()
 
 ROOT = PROJECT
 DOC = ROOT / "design" / "character-writing.md"
 OUT = ROOT / "assets" / "localization" / "zhs" / "ancients.json"
 
-CHAR_ID = "SARIA-SARIA"
+CHAR_ID = f"{CHARACTER.upper()}-{CHARACTER.upper()}"
 DEFAULT_NEXT = "继续"
 
 TALK_RE = re.compile(r"```talk\r?\n(.*?)```", re.S)
@@ -122,6 +123,10 @@ def parse_talk_blocks(text: str) -> tuple[dict[str, str], list[str]]:
 
 def main(argv: list[str]) -> int:
     dry_run = "--dry-run" in argv
+    if not DOC.is_file():
+        print(f"没有文案源文件：{DOC.relative_to(ROOT)}", file=sys.stderr)
+        print("（该角色的 design/character-writing.md 还没写，跳过。）", file=sys.stderr)
+        return 0
     text = DOC.read_text(encoding="utf-8")
 
     info = parse_character_block(text)
@@ -182,12 +187,22 @@ def main(argv: list[str]) -> int:
         )
         rows.append(f'        ["{ancient}"] = new[] {{ {sets} }},')
 
-    namespace = "Saria"
+    # 命名空间优先取 .csproj 的 RootNamespace，否则按角色名推 PascalCase
+    namespace = "".join(part.capitalize() for part in re.split(r"[-_]", CHARACTER))
     csproj = next(ROOT.glob("*.csproj"), None)
     if csproj is not None:
         m = re.search(r"<RootNamespace>([^<]+)</RootNamespace>", csproj.read_text(encoding="utf-8"))
         if m:
             namespace = m.group(1).strip()
+
+    # 类名/文件名：已经存在 *AncientDialogueData.cs 就沿用（saria 是 ProbeAncientDialogueData，
+    # 手写代码在引用它）；否则按命名空间生成，避免把 Probe/Saria 带到别的角色。
+    existing = sorted((ROOT / "src").rglob("*AncientDialogueData.cs"))
+    if len(existing) == 1:
+        cs_path, class_name = existing[0], existing[0].stem
+    else:
+        class_name = f"{namespace}AncientDialogueData"
+        cs_path = ROOT / "src" / f"{class_name}.cs"
 
     cs = (
         "using System.Collections.Generic;\n"
@@ -195,17 +210,16 @@ def main(argv: list[str]) -> int:
         f"namespace {namespace};\n"
         "\n"
         "/// <summary>由 tools/import_writing.py 生成，不要手改。</summary>\n"
-        "internal static class ProbeAncientDialogueData\n"
+        f"internal static class {class_name}\n"
         "{\n"
         "    /// <summary>先古 ID → (对话序号, 行数, 最后一句是否自带按钮文字)。</summary>\n"
         "    public static readonly Dictionary<string, (int Index, int Lines, bool LastHasNext)[]> Sets = new()\n"
         "    {\n" + "\n".join(rows) + "\n"
         "    };\n"
         "\n"
-        "    public const string CharacterEntry = \"SARIA-SARIA\";\n"
+        f'    public const string CharacterEntry = "{CHAR_ID}";\n'
         "}\n"
     )
-    cs_path = ROOT / "src" / "ProbeAncientDialogueData.cs"
     cs_path.write_text(cs, encoding="utf-8")
     print(f"已写入 {cs_path.relative_to(ROOT)}：{len(by_ancient)} 位先古")
     return 0
