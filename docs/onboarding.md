@@ -149,6 +149,14 @@ python tools/release_check.py -c saria --expect v0.12.3
 `release_check.py`：版本号 / tag / 工作区 / zip / PCK / 待办 一次性核对，硬性项不过就别发。
 
 **推送、打 Release、传创意工坊一律等用户点名**（见 `agent-workflow.md` §10、§14）。
+用户点名推送时**只走脚本**，不要手工 `git push`：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools/push.ps1 -Character saria
+```
+
+它从 `.local/repo.json` 读一次性令牌、推成功后把令牌置 null
+（细节见 [`agent-workflow.md`](agent-workflow.md) §12.5）。
 
 ## 6. 维护工具速查（低频，但会用）
 

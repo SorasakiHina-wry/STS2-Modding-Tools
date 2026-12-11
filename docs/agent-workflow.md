@@ -146,7 +146,8 @@
 ## 10. 日常只做本地 git，推送等用户点名
 
 - 后续的增量与修改**只做本地 git 提交**，不要自动 `git push`；
-- 需要同步到线上（GitHub）时，**用户会显式提醒**（例如「推送」「推一下」「上传」）；
+- 需要同步到线上（GitHub）时，**用户会显式提醒**（例如「推送」「推一下」「上传」），
+  届时用 `tools/push.ps1` 推（读令牌、推完置 null，见 §12.5），不要手工 `git push`；
 - **推送只针对用户点名的仓库**：日常主线是角色内容（当前是 saria）。
   用户说「推送」但没有点名框架仓库时，**不要顺带推 `D:\STS2` 这个通用框架仓库**（用户 2026-11-26 明确要求）。
 - 顺带：**不要主动打 Release、不要主动改版本号**，这些也只在用户要求发版时做（流程见 `docs/release.md`）。
@@ -176,7 +177,36 @@
 ```
 
 需要联网时（git fetch/push、GitHub API、web_fetch 等），先把这两项环境变量设上再执行
-（具体端口以该文件为准）；推送流程见 `docs/release.md`，令牌用一次就撤销。
+（具体端口以该文件为准）。
+
+## 12.5 推送：只走 `tools/push.ps1`
+
+**是否推送由用户决定**（§10）：用户没说「推送」就只做本地提交。
+
+用户点名后，用脚本推，不要手工 `git push`：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\push.ps1                  # 框架仓库
+powershell -ExecutionPolicy Bypass -File tools\push.ps1 -Character saria # 角色仓库
+powershell -ExecutionPolicy Bypass -File tools\push.ps1 -DryRun          # 只看会推什么
+powershell -ExecutionPolicy Bypass -File tools\push.ps1 -Character talulah -KeepToken
+```
+
+脚本做的事（也是这套约定的全部）：
+
+1. **令牌只从 `.local/repo.json` 读**（用户放进去，字段 `token` / `token_name`）；
+   用一次性的 `GIT_ASKPASS` 从环境变量喂给 git —— 令牌**不进命令行、不进 remote URL、不进日志**；
+2. 代理自动从 `.dsh/proxy.json` 读，只在本次子进程生效；
+3. 先 fetch 比对，**没有待推送提交时不消耗令牌**（不会把它置 null）；
+4. 推成功后把 `.local/repo.json` 的 `token` 置 **null**，并打印「请撤销/轮换」提醒；
+5. 失败时**不**动令牌（可以原地重试），退出码非 0。
+
+补充约定：
+
+- **一个令牌只推一次**。要接连推多个仓库时，第一个用 `-KeepToken` 保留令牌，
+  最后一个不带该开关（由它负责置 null），或者干脆让用户换成按仓库分的令牌；
+- `.local/repo.json` 被 `.gitignore` 的 `/*` 规则忽略，**永远不要**把它提交进去；
+- 推送完成后提醒用户撤销令牌 —— 这是这套流程的收尾动作，不是可选项。
 
 ## 13. 卡牌与状态不一致时必须上报
 
