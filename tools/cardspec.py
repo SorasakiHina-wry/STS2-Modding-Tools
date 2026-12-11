@@ -1174,6 +1174,40 @@ VAR_BUILTIN = {"Amount", "energyPrefix", "singleStarIcon", "IfUpgraded", "Name",
 VAR_INJECTED = {"ReturnNote", "HitNote", "InCombat", "OnTable", "IsTargeting", "TargetType", "GainsBlock", "IsOstyAlive"}
 
 
+def method_body(text: str, method: str) -> list[str]:
+    """返回所有名为 ``method`` 的方法体（花括号配对即可，够用）。"""
+    bodies: list[str] = []
+    for match in re.finditer(rf"\bvoid\s+{re.escape(method)}\s*\(", text):
+        start = text.find("{", match.end())
+        if start < 0:
+            continue
+        depth = 0
+        for index in range(start, len(text)):
+            char = text[index]
+            if char == "{":
+                depth += 1
+            elif char == "}":
+                depth -= 1
+                if depth == 0:
+                    bodies.append(text[start:index + 1])
+                    break
+    return bodies
+
+
+INJECTED_LITERAL_RE = re.compile(r'\.Add\(\s*"(\w+)"')
+
+
+def injected_names(text: str) -> set[str]:
+    """`AddExtraArgsToDescription` 里 `description.Add("Name", ...)` 注入的变量名。
+
+    只扫这个方法体（不是整个类），避免把普通的 `description.Add` 当成变量声明。
+    """
+    names: set[str] = set()
+    for body in method_body(text, "AddExtraArgsToDescription"):
+        names.update(INJECTED_LITERAL_RE.findall(body))
+    return names
+
+
 def check_var_names(src_dir: Path) -> list[dict]:
     """描述里出现的 {Var} 必须是同一个类里声明过的 DynamicVar（否则会原样显示成 {Var}）。"""
     problems: list[dict] = []
@@ -1203,6 +1237,9 @@ def check_var_names(src_dir: Path) -> list[dict]:
                 declared.add("ExtraDamage")
             if "CalculationBaseVar(" in chunk:
                 declared.add("CalculationBase")
+
+            # 卡牌自己在 AddExtraArgsToDescription 里注入的变量（自动识别，不必再手改白名单）
+            declared |= injected_names(chunk)
 
             for desc_m in re.finditer(r'\("(?:description|smartDescription)",\s*"((?:[^"\\]|\\.)*)"\)', chunk):
                 body = desc_m.group(1)
@@ -1308,6 +1345,72 @@ def check_text_matches(items: list[tuple[str, dict]], code_desc: dict[tuple[str,
     return problems
 
 
+DAMAGE_CALL_RE = re.compile(r"DamageCmd\.Attack\(\s*([^),]+)")
+
+
+def check_damage_source(src_dir: Path) -> list[dict]:
+    """卡面显示的伤害与 OnPlay 里真正结算的伤害是否同源（只报 warn）。
+
+    saria 踩过两次：卡面写死 {Damage}，实际按钙铠层数结算 → 显示 10、打 25。
+
+    两条启发式，都收窄到「卡面确实在显示 Damage 变量」才报，避免误报：
+      a) 类里用了 `CalculatedDamageVar`，但描述仍用 `{Damage:...}`（应该是 {CalculatedDamage}）；
+      b) `DamageCmd.Attack(...)` 的实参不是 `DynamicVars.Damage` / `DynamicVars.CalculatedDamage`。
+         例外：描述写成 `{Damage:...}X` 的（X 倍率牌，显示值与结算值本来就都是 6X）；
+         以及描述里根本不提 `{Damage}` 的（例如「造成等同于当前格挡的伤害」，本来就没有固定数值）。
+
+    只报 warn，不影响 `ok` / 退出码。
+    """
+    problems: list[dict] = []
+    if not src_dir.exists():
+        return problems
+    for path in sorted(src_dir.rglob("*.cs")):
+        try:
+            text = path.read_text(encoding="utf-8-sig")
+        except Exception:
+            continue
+        for name, _bases, start, end in _class_decls(text):
+            chunk = text[start:end]
+            title_m = TITLE_RE.search(chunk) or TITLE_HELPER_RE.search(chunk)
+            if not title_m:
+                continue
+            title = title_m.group(1).strip()
+            desc_m = re.search(r'\("(?:description|smartDescription)",\s*"((?:[^"\\]|\\.)*)"\)', chunk)
+            desc = desc_m.group(1) if desc_m else ""
+            fields = {"kind": "card", "entry": title, "field": "伤害", "path": path}
+
+            has_calc = "CalculatedDamageVar" in chunk
+            uses_damage = bool(re.search(r"\{Damage:", desc))
+            uses_calc = "CalculatedDamage" in desc
+            if has_calc and uses_damage and not uses_calc:
+                problems.append(issue(
+                    "CODE_DAMAGE_SOURCE_SUSPECT",
+                    f"  {path.name} [{title}]: 用了 CalculatedDamageVar，但描述还在用 {{Damage}}",
+                    severity="warn",
+                    hint="描述改用 {CalculatedDamage:diff()}，否则卡面显示值与实际结算不同源",
+                    **fields))
+
+            # 卡面没在显示 Damage 变量 → 不存在「显示值 vs 结算值」的问题
+            if not uses_damage:
+                continue
+            # {Damage:...}X 这种倍率写法，显示的本来就是倍率后的值
+            if re.search(r"\{Damage:[^}]*\}\s*[Xx]", desc):
+                continue
+
+            for call in DAMAGE_CALL_RE.finditer(chunk):
+                arg = call.group(1).strip()
+                if arg.startswith("DynamicVars.Damage") or arg.startswith("DynamicVars.CalculatedDamage"):
+                    continue
+                line = text.count("\n", 0, start + call.start()) + 1
+                problems.append(issue(
+                    "CODE_DAMAGE_SOURCE_SUSPECT",
+                    f"  {path.name}:{line} [{title}]: DamageCmd.Attack 的实参是「{arg}」，不是 DynamicVars.Damage/CalculatedDamage",
+                    severity="warn", line=line,
+                    hint="确认卡面显示值与此同源（否则会出现显示 10、打 25）",
+                    **fields))
+    return problems
+
+
 def check_sentence_end(items: list[tuple[str, dict]]) -> list[dict]:
     """Every Chinese display sentence must be closed with 。 (English text is exempt)."""
     problems: list[dict] = []
@@ -1390,6 +1493,8 @@ def run_checks(
     problems += check_literal_numbers(items, code_desc)
     problems += check_sentence_end(items)
     problems += check_units(items)
+    # warn 级：不挡校验，但会在「提示」里出现
+    infos += check_damage_source(src_dir)
     return problems, infos, items, code_index
 
 

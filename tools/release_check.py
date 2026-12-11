@@ -54,7 +54,6 @@ from _jsonio import (  # noqa: E402
 )
 
 PENDING_TAGS = ("待实装", "待修改", "待删除")
-BUILD_EXEMPT = "mods-src/{character}/build/"
 
 
 def git(repo: Path, *args: str) -> tuple[int, str]:
@@ -168,22 +167,11 @@ def run_checks(p, expect: str | None) -> tuple[list[dict], dict]:
                                 f"tag {tag} 指向 {tagged[:8]}，HEAD 是 {head[:8]}",
                                 path=repo, expected=head[:8], actual=tagged[:8]))
 
-    # 3. 工作区干净（build 产物不算）
-    exempt = BUILD_EXEMPT.format(character=p.character)
+    # 3. 工作区干净（build/ 已进 .gitignore，构建产物不会出现在 status 里）
     code, status_text = git(repo, "status", "--porcelain")
-    dirty = []
-    build_dirty = []
-    for line in status_text.splitlines():
-        line = line.rstrip()
-        if not line:
-            continue
-        path_part = line[3:].strip().strip('"').replace("\\", "/")
-        if path_part.startswith(exempt) or (path_part.startswith("mods-src/") and "/build/" in path_part):
-            build_dirty.append(path_part)
-        else:
-            dirty.append(path_part)
+    dirty = [line.rstrip()[3:].strip().strip('"').replace("\\", "/")
+             for line in status_text.splitlines() if line.rstrip()]
     data["dirty_files"] = dirty
-    data["build_artifact_files"] = build_dirty
     if dirty:
         issues.append(issue("RELEASE_WORKTREE_DIRTY",
                             f"工作区有 {len(dirty)} 个未提交改动（本批任务没收尾？）",

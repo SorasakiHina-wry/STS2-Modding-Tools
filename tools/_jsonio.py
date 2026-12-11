@@ -98,6 +98,7 @@ CODES: dict[str, tuple[str, str]] = {
     "CODE_STRAY_BR": ("error", "C# 里出现了 <br>，必须写成 \\n"),
     "CODE_UNDECLARED_VAR": ("error", "描述里的 {Var} 不是本类声明过的变量"),
     "CODE_ENERGY_ICON_MISSING": ("error", "描述里的「N点能量」没有用能量图标占位"),
+    "CODE_DAMAGE_SOURCE_SUSPECT": ("warn", "卡面显示的伤害可能与实际结算不同源"),
     # ---- 构建产物 ----
     "ASSETS_NOT_FOUND": ("error", "找不到 PCK 的输入目录（assets/）"),
     "PCK_OUT_OF_DATE": ("error", "PCK 不存在或输入已变化，需要重建"),

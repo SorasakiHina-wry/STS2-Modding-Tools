@@ -23,6 +23,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import cardspec as cs  # noqa: E402
 from _charpaths import add_character_arg, paths  # noqa: E402
 from _jsonio import (  # noqa: E402
     JSON_MODES,
@@ -44,6 +45,23 @@ IFUP_RE = re.compile(r"\{IfUpgraded:show:([^|{}]*)\|([^{}]*)\}")
 
 CATEGORY_DIRS = {"card": "Cards", "power": "Powers", "relic": "Relics"}
 LABEL_TO_SHEET = {"cards": "cards.md", "powers": "powers.md", "relics": "relics.md"}
+
+# 卡牌自己在 AddExtraArgsToDescription 里注入的变量（运行前自动扫描填充）
+INJECTED_NAMES: set[str] = {"ReturnNote", "HitNote"}
+
+
+def scan_injected_names(project: Path) -> set[str]:
+    """扫 src/ 里所有 AddExtraArgsToDescription 的 description.Add("X", ...)。"""
+    names: set[str] = set()
+    root = project / "src"
+    if not root.is_dir():
+        return names
+    for path in root.rglob("*.cs"):
+        try:
+            names |= cs.injected_names(path.read_text(encoding="utf-8-sig"))
+        except OSError:
+            continue
+    return names
 
 
 def design_entries(text: str, kind: str) -> list[dict[str, str]]:
@@ -67,6 +85,8 @@ def shape(text: str, upgraded: bool) -> str:
         return match.group(1) if upgraded else match.group(2)
 
     text = IFUP_RE.sub(unpick, text)
+    for name in INJECTED_NAMES:
+        text = text.replace("{" + name + "}", "")
     text = text.replace("{ReturnNote}", "")
     text = text.replace("{HitNote}", "")
     # 能量占位（energyIcons）会渲染成图标，设计表写成「N点能量」，统一成 #点能量
@@ -160,6 +180,7 @@ def main() -> int:
     powers = design_entries(io.open(p.design / "powers.md", encoding="utf-8").read(), "power")
     relics = design_entries(io.open(p.design / "relics.md", encoding="utf-8").read(), "relic")
     code = code_sources(p.project)
+    INJECTED_NAMES.update(scan_injected_names(p.project))
 
     problems: list[dict] = []
     info: list[dict] = []

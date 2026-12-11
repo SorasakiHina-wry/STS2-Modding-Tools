@@ -256,3 +256,7 @@ python tools/release_check.py -c <角色> --expect vX.Y.Z
 - 只警告：有未写状态标记的条目、未推送、工坊工作区产物比 `build/` 旧。
 
 顺序：先 `package.ps1` 出包，再 `release_check` 验包，最后才推 / 发 Release / 传工坊。
+
+> **tag 要打在「最后一个提交」之后。** `release_check` 要求 `vX.Y.Z` 正好指向 HEAD；
+> 打完 tag 又补一个 chore（改 `.gitignore`、刷新 `power-ids.md` 之类）就会报
+> `tag 没有指向 HEAD`。要么先做完所有提交再打 tag，要么把 tag 前移。

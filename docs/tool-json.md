@@ -150,7 +150,11 @@ python tools/cardspec.py -c saria --json=issues --only-errors          # 只要 
 python tools/cardspec.py -c saria --json=issues --code=POWER_UNUSED    # 只看某个 code
 ```
 
-> 注意 `--only-errors` / `--code` 是**过滤**，不是**忽略**：`ok` 仍按完整集合算。
+> `assets_sync --source-only` 比对的是**整个 `resources/` 清单**（源文件 + 派生规则），
+> 不只是 PCK 的输入（localization/spine）。所以任何没跑过 `--apply` 的素材改动都会挡打包
+> ——这是刻意的：宁可多挡，也不发旧图。
+
+> `--only-errors` / `--code` 是**过滤**，不是**忽略**：`ok` 仍按完整集合算。
 > 想让某个 code 不影响门禁，得改检查本身（提 issue 给工具会话），而不是靠过滤绕开。
 
 `--json` 与 `--pending` / `--changed` 组合时：
@@ -222,6 +226,7 @@ python tools/cardspec.py -c saria --json=issues --code=POWER_UNUSED    # 只看�
 | `CODE_STRAY_BR` | error | C# 里出现了 <br>，必须写成 \n |
 | `CODE_UNDECLARED_VAR` | error | 描述里的 {Var} 不是本类声明过的变量 |
 | `CODE_ENERGY_ICON_MISSING` | error | 描述里的「N点能量」没有用能量图标占位 |
+| `CODE_DAMAGE_SOURCE_SUSPECT` | warn | 卡面显示的伤害可能与实际结算不同源 |
 | `ASSETS_NOT_FOUND` | error | 找不到 PCK 的输入目录（assets/） |
 | `PCK_OUT_OF_DATE` | error | PCK 不存在或输入已变化，需要重建 |
 | `PCK_BUILD_FAILED` | error | PCK 构建失败 |
