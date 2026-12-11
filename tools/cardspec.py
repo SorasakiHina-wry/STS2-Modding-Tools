@@ -1393,8 +1393,10 @@ def check_damage_source(src_dir: Path) -> list[dict]:
             # 卡面没在显示 Damage 变量 → 不存在「显示值 vs 结算值」的问题
             if not uses_damage:
                 continue
-            # {Damage:...}X 这种倍率写法，显示的本来就是倍率后的值
-            if re.search(r"\{Damage:[^}]*\}\s*[Xx]", desc):
+            # X 费（或占位符紧邻 X）的倍率牌：显示值与结算值本来就都是 6X
+            is_x_cost = bool(re.search(r"HasEnergyCostX\s*=>\s*true", chunk))
+            placeholder_x = bool(re.search(r"\{Damage:[^}]*\}[Xx]", desc))
+            if is_x_cost or placeholder_x:
                 continue
 
             for call in DAMAGE_CALL_RE.finditer(chunk):
