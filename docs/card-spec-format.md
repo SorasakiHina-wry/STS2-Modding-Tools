@@ -791,6 +791,20 @@ await PowerCmd.Apply<XPower>(ctx, Owner.Creature, 1m, Owner.Creature, this);
 > 游戏侧读法见 `CardKeywordExtensions`：`LocString("card_keywords", slug + ".title"/".description")`，
 > `slug` = `StringHelper.Slugify(关键字枚举名)`。
 
+**`slug` 怎么算**（临时脚本自己写 `card_keywords.json` 时按这个来）：
+`Slugify` = 驼峰转下划线 → 全部大写 → 空白转 `_` → 去掉特殊字符。
+所以枚举 `MyKeyword` → `MY_KEYWORD`，表里写：
+
+```json
+{
+  "MY_KEYWORD.title": "……",
+  "MY_KEYWORD.description": "……"
+}
+```
+
+键名是**扁平的大写蛇形 + `.title` / `.description`**，与游戏自带的 `localization/eng/cards.json`
+（`"ABRASIVE.title"`）同一套写法。
+
 由此，`mechanics.md` 的两个文本字段分工是固定的：
 
 - **`一句话`**：玩家会看到的规则。实现成关键字时，它就是要写进 `card_keywords.<slug>.description` 的正文；
