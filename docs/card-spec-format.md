@@ -778,6 +778,26 @@ await PowerCmd.Apply<XPower>(ctx, Owner.Creature, 1m, Owner.Creature, this);
 | `涉及` | | 用到的卡名，逗号分隔；留空我按卡牌文本自动找 |
 | `备注` | | |
 
+### 悬停文案（游戏内弹窗）
+
+游戏里**没有独立的「机制」实体**：点开卡面词条看到的弹窗，正文只能来自下面三处之一。
+
+| 实现方式 | 悬停正文取自 | 标题取自 |
+|---|---|---|
+状态（power，`powers.md`） | 该 power 的本地化 `description` | `title` |
+自定义关键字（`CardKeyword`） | `card_keywords` 表的 `<slug>.description` | `<slug>.title` |
+既无 power 也无关键字 | **没有弹窗** | — |
+
+> 游戏侧读法见 `CardKeywordExtensions`：`LocString("card_keywords", slug + ".title"/".description")`，
+> `slug` = `StringHelper.Slugify(关键字枚举名)`。
+
+由此，`mechanics.md` 的两个文本字段分工是固定的：
+
+- **`一句话`**：玩家会看到的规则。实现成关键字时，它就是要写进 `card_keywords.<slug>.description` 的正文；
+- **`细节`**：给协作方看的实现备注（边界、上限、废弃历史、由哪个 power 承载），**默认不显示**；
+- 如果一条机制只有代码逻辑、没有 power / 关键字承载，那就**不会有悬停**——
+  玩家必须知道的信息要写进卡牌效果文本本身，不能只放在 `一句话` 里。
+
 ### 该写在哪张表？
 
 | 你想要的效果 | 写在哪 |
