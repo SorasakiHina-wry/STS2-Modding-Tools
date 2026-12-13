@@ -172,7 +172,7 @@ powershell -ExecutionPolicy Bypass -File tools/push.ps1 -Character saria
 `card_stats.py` | 刷新 `cards.md` 顶部配比表（过期会被 `cardspec` 报 `CARD_STATS_STALE`） | `--check` / `--print` |
 `fill_templates.py` | 按配额补空样板 | `--dry-run` |
 `import_writing.py` | 把 `design/character-writing.md` 转成本地化 JSON | `--dry-run` |
-`prune.py` | 删 `待删除` 条目；`--retag` 比对实现翻标记 | `--dry-run` / `--retag` / `--clean-notes` |
+`prune.py` | 删 `待删除` 条目；`--retag` 只给未标记条目补 `已实装`（**不覆盖** `待实装/待修改`），`--force` 才覆盖 | `--dry-run` / `--retag` / `--retag --force` / `--clean-notes` |
 `assets_sync.py` | `resources/` ↔ 派生 ↔ 游戏目录 三层漂移 | `--apply` / `--deploy` / `--prune` / `--source-only` |
 `build_pck.py` | 从 `assets/` 重建 `<角色>.pck` | `--check` / `--force` |
 `sync_workshop.py` | 由 `steam/<lang>/` 生成 `workshop.json`；`--content` 把 `dist/<角色>/` 同步进工坊 `content/`（上传前必须做） | `--lang` / `--content` |

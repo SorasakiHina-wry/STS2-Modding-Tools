@@ -194,6 +194,7 @@ python tools/cardspec.py -c saria --json=issues --code=POWER_UNUSED    # 只看�
 | `POWER_STACK_INVALID` | error | 状态「叠层」不是 计数 / 单次 |
 | `POWER_VANILLA_CONFLICT` | error | 自定义状态与原版状态重名 |
 | `POWER_UNUSED` | info | 状态还没有被任何卡牌或遗物引用 |
+| `POWER_SHEET_NUMBER_MISMATCH` | warn | powers.md 与 cards.md 对同一动作写的数字不一致 |
 | `RELIC_MISSING_FIELD` | error | 遗物缺少必填字段（稀有度/效果） |
 | `RELIC_NAME_DUPLICATE` | error | 遗物名重复 |
 | `RELIC_NO_DESCRIPTION` | info | 遗物没写「描述」，卡面会退化成「效果」原文 |

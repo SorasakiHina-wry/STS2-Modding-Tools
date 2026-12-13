@@ -1413,6 +1413,67 @@ def check_damage_source(src_dir: Path) -> list[dict]:
     return problems
 
 
+NUMBER_PHRASE_RE = re.compile(
+    r"(失去|获得|施加|给予|抽|造成|回复|丢弃|消耗)\s*(\d+)\s*(层|点|张|次)\s*([^\s|｜，,。;；、\d与和及并]{1,8})"
+)
+
+
+def _number_phrases(text: str) -> list[tuple[str, int, str, str]]:
+    """抽出「动词 + 数字 + 单位 + 名词」短语，例如 (失去, 9, 层, 钙铠)。"""
+    return [(m.group(1), int(m.group(2)), m.group(3), m.group(4))
+            for m in NUMBER_PHRASE_RE.finditer(text or "")]
+
+
+def check_sheet_numbers(cards: list[dict], powers: list[dict]) -> list[dict]:
+    """表 ↔ 表：同一个「动词+单位+名词」在 powers.md 与 cards.md 里的数字要一致。
+
+    只比两边都写了**具体数字**的短语（`{Amount}` 这类占位符天然不参与）。
+    判定：card 的「基础」与「升级」里出现过 power 写的那个数字就算一致——
+    升级改数值是正常的，只有**两边都对不上**才报 warn。
+    重大差异仍由用户判断，所以只是 warn，不影响 ok / 退出码。
+    """
+    problems: list[dict] = []
+    for p in powers:
+        name = (p.get("name") or "").strip()
+        if not name:
+            continue
+        power_phrases = _number_phrases(" ".join([str(p.get("description") or ""),
+                                                  str(p.get("effect") or "")]))
+        if not power_phrases:
+            continue
+        for c in cards:
+            if c["disabled"] or not c["name"].strip():
+                continue
+            haystack = " ".join([c["name"], c["base_raw"], c["upgrade_raw"],
+                                 str(c.get("notes") or "")])
+            if name not in haystack:
+                continue
+            card_phrases = _number_phrases(" ".join([c["base_raw"], c["upgrade_raw"]]))
+            by_shape: dict[tuple[str, str, str], set[int]] = {}
+            for verb, num, unit, noun in card_phrases:
+                by_shape.setdefault((verb, unit, noun), set()).add(num)
+
+            reported: set[tuple[str, str]] = set()
+            for p_verb, p_num, p_unit, p_noun in power_phrases:
+                numbers = by_shape.get((p_verb, p_unit, p_noun))
+                if not numbers or p_num in numbers:
+                    continue
+                token = f"{p_verb}{p_noun}"
+                if token in reported:
+                    continue
+                reported.add(token)
+                shown = "、".join(f"{n}{p_unit}{p_noun}" for n in sorted(numbers))
+                problems.append(issue(
+                    "POWER_SHEET_NUMBER_MISMATCH",
+                    f"  cards.md 第 {c['line']} 行 [{c['name']}]: 卡牌写「{shown}」，"
+                    f"powers.md 的「{name}」写「{p_verb}{p_num}{p_unit}{p_noun}」",
+                    severity="warn", sheet=SHEET_OF_CARD, kind="cards",
+                    entry=c["name"], line=c["line"], field="数字",
+                    expected=p_num, actual=sorted(numbers),
+                    hint="改其中一份表；同一个阈值建议只在一处写死"))
+    return problems
+
+
 def check_card_stats(design_dir: Path) -> list[dict]:
     """cards.md 顶部的配比表是否过期（与 card_stats.py 的生成结果逐字比对）。"""
     cards_md = design_dir / "cards.md"
@@ -1514,6 +1575,7 @@ def run_checks(
     problems += check_sentence_end(items)
     problems += check_units(items)
     problems += check_card_stats(design_dir)
+    infos += check_sheet_numbers(cards, powers)
     # warn 级：不挡校验，但会在「提示」里出现
     infos += check_damage_source(src_dir)
     return problems, infos, items, code_index
