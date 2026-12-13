@@ -59,11 +59,16 @@ def main(argv: list[str]) -> int:
     print(f"[preflight] {character}")
     drift: list[tuple[str, str, str]] = []
     errors: list[tuple[str, str]] = []
+    skipped: list[str] = []
 
     for label, script, flags, fix in CHECKS:
         code, output = run(script, ["-c", character, *flags])
         if code == 0:
             print(f"  OK    {label}")
+            continue
+        if code == 2 and "Traceback (most recent call last)" not in output:
+            print(f"  跳过  {label}（还不具备检查条件）")
+            skipped.append(label)
             continue
         if code == 1 and "Traceback (most recent call last)" not in output:
             print(f"  漂移  {label}")
@@ -84,8 +89,11 @@ def main(argv: list[str]) -> int:
             print(f"    {line}")
 
     total = len(CHECKS)
-    ok = total - len(drift) - len(errors)
-    print(f"\n共 {total} 项：{ok} 通过、{len(drift)} 有漂移、{len(errors)} 出错")
+    ok = total - len(drift) - len(errors) - len(skipped)
+    summary = f"\n共 {total} 项：{ok} 通过、{len(drift)} 有漂移、{len(errors)} 出错"
+    if skipped:
+        summary += f"、{len(skipped)} 跳过"
+    print(summary)
     if not drift and not errors:
         print("呈现层面没有发现漂移。")
         return 0

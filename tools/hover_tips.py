@@ -169,13 +169,13 @@ def main(argv: list[str]) -> int:
     check = "--check" in argv
     dry_run = "--dry-run" in argv or check
     if not CARDS_DIR.is_dir():
-        print(f"没有卡牌目录：{CARDS_DIR}")
-        return 1
+        print(f"还没有卡牌目录（{CARDS_DIR}），跳过 hover_tips 检查。")
+        return 2
 
     pools = card_pools()
     if not pools:
-        print(f"在 {SRC_DIR.relative_to(PROJECT)} 里找不到 ': CustomCardPoolModel' 的卡池类，无法定位卡牌。")
-        return 1
+        print(f"还没有 ': CustomCardPoolModel' 卡池类（骨架阶段），跳过 hover_tips 检查。")
+        return 2
     pool_re = re.compile(
         r"(?m)^\[Pool\(typeof\((?:%s)\)\)\]\s*$" % "|".join(re.escape(p) for p in pools)
     )

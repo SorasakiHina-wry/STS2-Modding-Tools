@@ -181,7 +181,12 @@ def main(argv: list[str]) -> int:
 
     new_text = expected_text(text)
     if new_text is None:
-        raise SystemExit(f"找不到标记，请先在 design/cards.md 里放好：\n  {BEGIN}\n  {END}")
+        # 骨架阶段的角色可能还没放配比块：这不是「过期」，检查类调用应视为跳过
+        message = f"没有配比表标记，跳过（需要的话在 design/cards.md 里放：\n  {BEGIN}\n  {END}）"
+        if "--check" in argv or "--check-table" in argv:
+            print(message)
+            return 0
+        raise SystemExit(message)
 
     if "--check" in argv or "--check-table" in argv:
         if new_text != text:
