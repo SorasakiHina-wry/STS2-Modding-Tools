@@ -143,10 +143,18 @@ def main() -> int:
         by_file: dict[str, list[tuple[str, str]]] = {}
         for file_name, title, _h, _w, new_desc in code_changes:
             by_file.setdefault(file_name, []).append((title, new_desc))
+        missing: list[str] = []
+        written = 0
         for file_name, entries in by_file.items():
-            path = next((src / "Cards").rglob(file_name), None)
-            if path is None:
+            # scan_code_descriptions() 给的是相对**工程**的路径（src\Cards\X.cs），
+            # 以前拿它当 rglob 的 pattern，带分隔符永远匹配不到。
+            path = p.project / file_name
+            if not path.is_file():
+                fallback = next((src / "Cards").rglob(Path(file_name).name), None)
+                path = fallback
+            if path is None or not path.is_file():
                 print(f"  !! 找不到 {file_name}")
+                missing.append(file_name)
                 continue
             text = io.open(path, encoding="utf-8").read()
             for title, new_desc in entries:
@@ -161,7 +169,14 @@ def main() -> int:
                 new_lit = old_lit.replace(desc_m.group(1), new_desc)
                 text = text[:start] + block.replace(old_lit, new_lit) + text[end:]
             io.open(path, "w", encoding="utf-8", newline="\r\n").write(text)
-        print("\n已写入 .cs")
+            written += 1
+        if written:
+            print(f"\n已写入 .cs（{written} 个文件）")
+        if missing:
+            print(f"\n代码侧有 {len(missing)} 个文件没写成，未完成：")
+            for name in missing:
+                print(f"  - {name}")
+            return 1
     return 0
 
 

@@ -279,7 +279,7 @@ def run_checks(p, expect: str | None) -> tuple[list[dict], dict]:
             issues.append(issue("RELEASE_WORKSHOP_STALE",
                                 f"工坊工作区里的 PCK 与 {rel(pck)} 不一致",
                                 path=ws_pck, expected=pck_sha, actual=ws_sha,
-                                hint=f"跑 python tools\\sync_workshop.py -c {p.character}"))
+                                hint=f"跑 python tools\\sync_workshop.py -c {p.character} --content"))
     elif not workshop.is_dir():
         issues.append(issue("RELEASE_WORKSHOP_MISSING",
                             f"没有工坊工作区：{rel(workshop)}", severity="info"))

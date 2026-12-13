@@ -154,6 +154,21 @@ def build_table(cards: list[dict[str, str]], quotas: dict[str, int] | None = Non
     return body, not problems
 
 
+def expected_text(text: str) -> str | None:
+    """把 cards.md 全文里的配比块换成「当前应有的内容」；缺少标记时返回 None。"""
+    if BEGIN not in text or END not in text:
+        return None
+    cards = parse_cards(text)
+    table, _ok = build_table(cards, load_quota())
+    return re.sub(
+        re.escape(BEGIN) + r".*?" + re.escape(END),
+        BEGIN + "\n\n" + table + "\n" + END,
+        text,
+        count=1,
+        flags=re.S,
+    )
+
+
 def main(argv: list[str]) -> int:
     text = DOC.read_text(encoding="utf-8")
     cards = parse_cards(text)
@@ -164,16 +179,9 @@ def main(argv: list[str]) -> int:
         print(table)
         return 0 if ok else 1
 
-    if BEGIN not in text or END not in text:
+    new_text = expected_text(text)
+    if new_text is None:
         raise SystemExit(f"找不到标记，请先在 design/cards.md 里放好：\n  {BEGIN}\n  {END}")
-
-    new_text = re.sub(
-        re.escape(BEGIN) + r".*?" + re.escape(END),
-        BEGIN + "\n\n" + table + "\n" + END,
-        text,
-        count=1,
-        flags=re.S,
-    )
 
     if "--check" in argv:
         if new_text != text:

@@ -26,6 +26,17 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '_charpaths.ps1') -Character $Character
 $GameDir = if ($env:STS2_GAME_DIR) { $env:STS2_GAME_DIR } else { 'D:\SteamLibrary\steamapps\common\Slay the Spire 2' }
 $Dll = Join-Path $GameDir "mods\$Character\$Character.dll"
+$py = if ($env:STS2_PYTHON) { $env:STS2_PYTHON } else { 'python' }
+
+# 素材预检放在最前面：派生图过期时先中止，避免「dll/pck 已经拷进游戏目录，最后才报 deploy 失败」
+$resourcesPath = Join-Path $ModRoot 'resources'
+if (Test-Path $resourcesPath) {
+    Write-Host '==> 0/4 素材预检（源 → 派生）' -ForegroundColor Cyan
+    & $py (Join-Path $PSScriptRoot 'assets_sync.py') -c $Character --source-only
+    if ($LASTEXITCODE -ne 0) {
+        throw "素材有漂移（见上）。先跑 python tools\assets_sync.py -c $Character --apply，再 apply。"
+    }
+}
 
 Write-Host '==> 1/4 编译' -ForegroundColor Cyan
 & (Join-Path $PSScriptRoot 'build.ps1') -Character $Character
@@ -35,7 +46,6 @@ $Manifest = Get-Content (Join-Path $ProjectDir 'mod_manifest.json') -Raw -Encodi
 $HasPck = (-not ($Manifest.PSObject.Properties.Name -contains 'has_pck')) -or [bool]$Manifest.has_pck
 if ($HasPck) {
     Write-Host '==> 2/4 重建 PCK（按内容哈希判断）' -ForegroundColor Cyan
-    $py = if ($env:STS2_PYTHON) { $env:STS2_PYTHON } else { 'python' }
     & $py (Join-Path $PSScriptRoot 'build_pck.py') -c $Character
     if ($LASTEXITCODE -ne 0) { throw 'build_pck.py 失败' }
 }

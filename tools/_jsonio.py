@@ -48,6 +48,7 @@ CODES: dict[str, tuple[str, str]] = {
     "CARD_KEYWORD_UNKNOWN": ("error", "词条字段里有不认识的词条"),
     "CARD_NAME_DUPLICATE": ("error", "卡名重复"),
     "CARD_UPGRADE_SAME": ("error", "升级前后文本完全一样"),
+    "CARD_STATS_STALE": ("error", "cards.md 顶部配比表过期（跑 card_stats.py 刷新）"),
     "CARD_KEYWORD_MISSING_IN_CODE": ("error", "设计表写了词条，代码里没有 CanonicalKeywords"),
     "CARD_KEYWORD_MISSING_IN_SHEET": ("error", "代码里有词条，设计表没写"),
     "CARD_KEYWORD_MISMATCH": ("error", "词条集合不一致（设计表 vs 代码）"),

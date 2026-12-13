@@ -245,7 +245,9 @@ esources/png/powers/ProbeArmPower.png，
 **没有专门的「上传创意工坊」指令时，一律不得执行上传或修改线上条目**。
 
 - 禁止：`ModUploader.exe upload`、改 `visibility`、删条目、改线上标题/描述/预览图；
-- 允许（本地）：改 `steam/` 里的文案、跑 `tools/sync_workshop.py -c <角色名>` 更新本地 `workshop.json`、准备封面与预览图；
+- 允许（本地）：改 `steam/` 里的文案、跑 `tools/sync_workshop.py -c <角色名>` 更新本地 `workshop.json`、
+  用 `tools/sync_workshop.py -c <角色名> --content` 把 `dist/<角色>/` 同步进工坊 `content/`、准备封面与预览图；
+  **上传前 `content/` 必须与 `build/` 一致**（`release_check` 会比对 PCK 哈希）；
 - 发版节奏：用户会自己决定何时把仓库版本升到正式版并通知，届时才同步工坊并转 public；
 - 每个角色 mod 各有自己的工坊条目，条目 ID 记录在 `dist/workshop/<角色名>/mod_id.txt`；
   首次发布前保持 `private`（示例：条目 ID 形如一串数字，以该文件为准，不要写进文档正文）；

@@ -162,6 +162,9 @@ def dirty_rules(p, old: dict[str, str], cur: dict[str, str]) -> list[dict]:
 
 
 def run_deriver(p, script: str) -> int:
+    """跑派生脚本；缺 Pillow 时直接给出可执行的修法，而不是让子进程抛 traceback。"""
+    from _deps import require_pillow
+    require_pillow(script)
     cmd = [sys.executable, str(WORKSPACE / "tools" / script), "-c", p.character]
     print("  $", " ".join(cmd))
     return subprocess.call(cmd)
@@ -486,6 +489,17 @@ def main() -> int:
     if args.report:
         return report(p)
     if args.deploy:
+        # 派生图过期时先别拷：否则会先把旧图同步进游戏目录，再在收尾检查里报「部署失败」
+        stale_groups, _n = collect_check(p, None, source_only=True)
+        stale_groups = [g for g in stale_groups if g["code"] == "ASSET_DERIVED_STALE"]
+        if stale_groups:
+            print("派生图过期，先重建再部署：")
+            for group in stale_groups:
+                print(group["header"])
+                for item in group["items"]:
+                    print(f"  {item['text']}")
+            print(f"\n先跑：python tools/assets_sync.py -c {p.character} --apply")
+            return 1
         rc = deploy(p, args.game_dir)
         if rc != 0:
             return rc

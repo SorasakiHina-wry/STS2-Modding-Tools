@@ -15,6 +15,7 @@
 用法：
     python tools/sync_workshop.py                    # 默认 zh_cn
     python tools/sync_workshop.py --lang en
+    python tools/sync_workshop.py -c saria --content   # 上传前：把发行产物同步进 content/
 """
 
 from __future__ import annotations
@@ -28,12 +29,41 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _charpaths import add_character_arg, paths  # noqa: E402
 
+CONTENT_DIRNAME = "content"
+
+
+def sync_content(character: str, workspace: Path) -> int:
+    """把 dist/<角色>/ 的发行产物同步进工坊工作区的 content/（上传前必须做）。"""
+    stage = paths(character).dist_stage
+    if not stage.is_dir():
+        print(f"没有发行产物：{stage}（先跑 powershell -File tools\\package.ps1 -Character {character}）")
+        return 1
+    target = workspace / CONTENT_DIRNAME
+    if target.exists():
+        shutil.rmtree(target)
+    shutil.copytree(stage, target)
+    print(f"content/ 已同步：{stage} -> {target}")
+    manifest = target / "mod_manifest.json"
+    if manifest.is_file():
+        try:
+            version = json.loads(manifest.read_text(encoding="utf-8-sig")).get("version", "")
+        except ValueError:
+            version = ""
+        if version:
+            print(f"  manifest version: {version}")
+    pck = target / f"{character}.pck"
+    if pck.is_file():
+        print(f"  {pck.name}: {pck.stat().st_size} 字节")
+    return 0
+
 
 def main() -> int:
     parser = add_character_arg()
     parser.add_argument("-w", "--workspace", type=Path, default=None,
                         help="工坊工作区目录，默认 dist/workshop/<角色>")
     parser.add_argument("--lang", default="zh_cn", help="steam/ 下的语言目录名，默认 zh_cn")
+    parser.add_argument("--content", action="store_true",
+                        help="把 dist/<角色>/ 同步进工坊工作区的 content/（上传前必须做）")
     args = parser.parse_args()
 
     workspace: Path = args.workspace or paths(args.character).dist_workshop
@@ -41,12 +71,23 @@ def main() -> int:
     config_path = workspace / "workshop.json"
     lang = steam / args.lang
 
-    for required in ("title.txt", "description.txt"):
-        if not (lang / required).exists():
-            print(f"missing source: {lang / required}")
-            available = [p.name for p in steam.iterdir() if p.is_dir() and p.name != "previews"]
-            print(f"available languages: {', '.join(sorted(available)) or '(none)'}")
-            return 1
+    lang_ready = all((lang / required).exists() for required in ("title.txt", "description.txt"))
+
+    if args.content:
+        rc = sync_content(args.character, workspace)
+        if rc != 0:
+            return rc
+        if not lang_ready:
+            print(f"（没有 {lang}/ 文案，本次只同步了 content/，workshop.json 未改）")
+            return 0
+
+    if not lang_ready:
+        for required in ("title.txt", "description.txt"):
+            if not (lang / required).exists():
+                print(f"missing source: {lang / required}")
+        available = [p.name for p in steam.iterdir() if p.is_dir() and p.name != "previews"]
+        print(f"available languages: {', '.join(sorted(available)) or '(none)'}")
+        return 1
 
     config = json.loads(config_path.read_text(encoding="utf-8")) if config_path.exists() else {}
     config["title"] = (lang / "title.txt").read_text(encoding="utf-8").strip()

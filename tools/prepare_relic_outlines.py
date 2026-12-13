@@ -12,9 +12,14 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from _deps import require_pillow  # noqa: E402
+
+require_pillow("prepare_relic_outlines.py")
+
 from PIL import Image, ImageFilter
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _charpaths import add_character_arg, paths  # noqa: E402
 
 DILATE_PX = 2

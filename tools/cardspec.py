@@ -1413,6 +1413,24 @@ def check_damage_source(src_dir: Path) -> list[dict]:
     return problems
 
 
+def check_card_stats(design_dir: Path) -> list[dict]:
+    """cards.md 顶部的配比表是否过期（与 card_stats.py 的生成结果逐字比对）。"""
+    cards_md = design_dir / "cards.md"
+    try:
+        text = cards_md.read_text(encoding="utf-8")
+    except OSError:
+        return []
+    import card_stats as cstats  # 延迟导入：它按当前 argv 解析角色
+    expected = cstats.expected_text(text)
+    if expected is None or expected == text:
+        return []
+    return [issue(
+        "CARD_STATS_STALE",
+        "  cards.md: 顶部配比表已过期（数量/类型和表里的对不上）",
+        sheet=SHEET_OF_CARD, path=cards_md,
+        hint="python tools/card_stats.py -c <角色> 刷新")]
+
+
 def check_sentence_end(items: list[tuple[str, dict]]) -> list[dict]:
     """Every Chinese display sentence must be closed with 。 (English text is exempt)."""
     problems: list[dict] = []
@@ -1495,6 +1513,7 @@ def run_checks(
     problems += check_literal_numbers(items, code_desc)
     problems += check_sentence_end(items)
     problems += check_units(items)
+    problems += check_card_stats(design_dir)
     # warn 级：不挡校验，但会在「提示」里出现
     infos += check_damage_source(src_dir)
     return problems, infos, items, code_index

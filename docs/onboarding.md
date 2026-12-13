@@ -129,7 +129,7 @@ python tools/tag_implemented.py -c saria
 powershell -ExecutionPolicy Bypass -File tools/apply.ps1 -Character saria
 ```
 
-它依次做四件事：**编译 → 按内容哈希重建 PCK →（关掉游戏进程）→ 部署**
+它依次做五件事：**素材预检（源→派生，有漂移直接中止）→ 编译 → 按内容哈希重建 PCK →（关掉游戏进程）→ 部署**
 （`dll` / `mod_manifest.json` / `pck` + 用 `assets_sync --deploy` 同步 `images/` `spine/` `audio/`）。
 
 - 默认会**关闭正在运行的游戏**（dll 被占用）；不想关用 `-NoKill`（但部署会失败，只用来确认编译）；
@@ -169,13 +169,13 @@ powershell -ExecutionPolicy Bypass -File tools/push.ps1 -Character saria
 `gold_tags.py` | 给有悬停详情的词条加 `[gold]` | `--dry-run` |
 `hover_tips.py` | 给卡面提到的状态补 `ExtraHoverTips` | `--dry-run` |
 `card_ids.py` / `power_ids.py` | 刷新 `design/card-ids.md` / `power-ids.md` | `--dry-run` |
-`card_stats.py` | 刷新 `cards.md` 顶部配比表 | `--check` / `--print` |
+`card_stats.py` | 刷新 `cards.md` 顶部配比表（过期会被 `cardspec` 报 `CARD_STATS_STALE`） | `--check` / `--print` |
 `fill_templates.py` | 按配额补空样板 | `--dry-run` |
 `import_writing.py` | 把 `design/character-writing.md` 转成本地化 JSON | `--dry-run` |
 `prune.py` | 删 `待删除` 条目；`--retag` 比对实现翻标记 | `--dry-run` / `--retag` / `--clean-notes` |
 `assets_sync.py` | `resources/` ↔ 派生 ↔ 游戏目录 三层漂移 | `--apply` / `--deploy` / `--prune` / `--source-only` |
 `build_pck.py` | 从 `assets/` 重建 `<角色>.pck` | `--check` / `--force` |
-`sync_workshop.py` | 由 `steam/<lang>/` 生成 `workshop.json` | `--lang` |
+`sync_workshop.py` | 由 `steam/<lang>/` 生成 `workshop.json`；`--content` 把 `dist/<角色>/` 同步进工坊 `content/`（上传前必须做） | `--lang` / `--content` |
 
 ## 7. `--json`：脚本化读输出
 
