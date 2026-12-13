@@ -93,7 +93,9 @@ def _wrap_keywords(segment: str) -> str:
 
 
 def main(argv: list[str]) -> int:
-    dry_run = "--dry-run" in argv
+    # --check 是「只报告」的开关，必须隐含 dry-run，否则 preflight 会写文件
+    check = "--check" in argv
+    dry_run = "--dry-run" in argv or check
     root = PROJECT
     cards_dir = root / "src" / "Cards"
 
@@ -119,6 +121,9 @@ def main(argv: list[str]) -> int:
     for line in changed:
         print(("【预览】" if dry_run else "✔ ") + line)
     print(f"\n共 {len(changed)} 个文件" + ("（未写入）" if dry_run else ""))
+
+    if "--check" in sys.argv:
+        return 1 if changed else 0
     return 0
 
 

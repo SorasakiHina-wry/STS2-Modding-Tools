@@ -183,11 +183,14 @@ def main(argv: list[str]) -> int:
     if new_text is None:
         raise SystemExit(f"找不到标记，请先在 design/cards.md 里放好：\n  {BEGIN}\n  {END}")
 
-    if "--check" in argv:
+    if "--check" in argv or "--check-table" in argv:
         if new_text != text:
             print("配比表已过期，运行 tools/card_stats.py 更新")
             return 1
         print(f"配比表最新（共 {len(cards)} 张）")
+        if "--check-table" in argv:
+            # --check-table 只回答「表是不是最新的」，不把配额不足算成失败
+            return 0
         return 0 if ok else 1
 
     if new_text != text:

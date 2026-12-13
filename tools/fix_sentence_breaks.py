@@ -69,8 +69,10 @@ def main() -> int:
     parser = add_character_arg()
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--check", action="store_true",
+                        help="只报告是否有漂移：有则退出 1（供 tools/preflight.py 调用）")
     args = parser.parse_args()
-    apply = args.apply and not args.dry_run
+    apply = args.apply and not args.dry_run and not args.check
     p = paths(args.character)
     cards_md = p.design / "cards.md"
     md = io.open(cards_md, encoding="utf-8").read()
@@ -138,6 +140,10 @@ def main() -> int:
                 print(f"      {new_desc}")
     else:
         print("\n代码：无需修改")
+
+    if args.check:
+        print("（--check：只报告，不写文件）")
+        return 1 if (design_changes or code_changes) else 0
 
     if apply and code_changes:
         by_file: dict[str, list[tuple[str, str]]] = {}

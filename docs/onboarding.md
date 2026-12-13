@@ -175,6 +175,7 @@ powershell -ExecutionPolicy Bypass -File tools/push.ps1 -Character saria
 `prune.py` | 删 `待删除` 条目；`--retag` 只给未标记条目补 `已实装`（**不覆盖** `待实装/待修改`），`--force` 才覆盖 | `--dry-run` / `--retag` / `--retag --force` / `--clean-notes` |
 `assets_sync.py` | `resources/` ↔ 派生 ↔ 游戏目录 三层漂移 | `--apply` / `--deploy` / `--prune` / `--source-only` |
 `build_pck.py` | 从 `assets/` 重建 `<角色>.pck` | `--check` / `--force` |
+`preflight.py` | **收尾自检**：换行 / 悬停 / 高亮 / 配比 / 排序 五项呈现检查（只读，默认不阻断） | `--strict` |
 `sync_workshop.py` | 由 `steam/<lang>/` 生成 `workshop.json`；`--content` 把 `dist/<角色>/` 同步进工坊 `content/`（上传前必须做） | `--lang` / `--content` |
 
 ## 7. `--json`：脚本化读输出
@@ -245,6 +246,7 @@ python tools/cardspec.py -c saria                  # 必须「校验通过」
 python tools/design_check.py -c saria              # 文本层面无不一致
 python tools/tag_implemented.py -c saria --dry-run # 该标记的都标记了
 python tools/assets_sync.py -c saria --source-only # 素材没有未 apply 的漂移
+python tools/preflight.py -c saria                 # 呈现层：换行/悬停/高亮/配比/排序
 python tools/release_check.py -c saria             # 只在要发版时
 ```
 

@@ -165,7 +165,9 @@ def ensure_using(text: str, using: str) -> str:
 
 
 def main(argv: list[str]) -> int:
-    dry_run = "--dry-run" in argv
+    # --check 是「只报告」的开关，必须隐含 dry-run，否则 preflight 会写文件
+    check = "--check" in argv
+    dry_run = "--dry-run" in argv or check
     if not CARDS_DIR.is_dir():
         print(f"没有卡牌目录：{CARDS_DIR}")
         return 1
@@ -221,6 +223,13 @@ def main(argv: list[str]) -> int:
         print(f"卡池：{', '.join(pools)}；共 {len(list(CARDS_DIR.glob('*.cs')))} 个卡牌文件，"
               f"没有需要补的悬停提示。")
         return 0
+
+    if check:
+        for file_name, title, tips in preview:
+            shown = ", ".join("格挡" if tip == BLOCK_TIP else tip for tip in tips)
+            print(f"  {file_name} [{title}] → {shown}")
+        print(f"\n{len(preview)} 张卡缺 ExtraHoverTips（--check：只报告）")
+        return 1
 
     for file_name, title, tips in preview:
         shown = ", ".join("格挡" if tip == BLOCK_TIP else tip for tip in tips)
